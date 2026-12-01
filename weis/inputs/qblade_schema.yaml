@@ -1077,6 +1077,18 @@ properties:
                             minItems: 3
                             maxItems: 3
                         description: neutral point in case of a floating substructure
+                    SUB_MASS1: &submass
+                        type: array
+                        description: Floater mass matrix row, defined at REF_COG_POS. Providing SUB_MASS1 overrides the mass matrix calculated from WEIS/WISDEM.
+                        items:
+                            type: number
+                            minItems: 6
+                            maxItems: 6
+                    SUB_MASS2: *submass
+                    SUB_MASS3: *submass
+                    SUB_MASS4: *submass
+                    SUB_MASS5: *submass
+                    SUB_MASS6: *submass
                     SUB_HYDROSTIFFNESS1: &subhydrostiffness
                         type: array
                         default: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]

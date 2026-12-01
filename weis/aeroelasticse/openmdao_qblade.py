@@ -865,6 +865,28 @@ class QBLADELoadCases(ExplicitComponent):
 
         qb_vt['QBladeOcean'] = qbo
 
+    def _set_substructure_mass(self, qbo, platform_mass):
+        """Use a user-specified QBladeOcean mass matrix when SUB_MASS1 is set."""
+        if 'SUB_MASS1' not in qbo:
+            # Preserve the established WEIS/WISDEM-derived diagonal mass matrix.
+            qbo['SUB_MASS'] = float(platform_mass)
+            return
+
+        default_row = [0.0] * 6
+        missing_rows = [f'SUB_MASS{i}' for i in range(2, 7) if f'SUB_MASS{i}' not in qbo]
+        if missing_rows:
+            logger.warning(
+                "QBladeOcean: SUB_MASS1 was provided but %s %s missing. "
+                "Using the default row [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] for %s.",
+                ', '.join(missing_rows),
+                'is' if len(missing_rows) == 1 else 'are',
+                ', '.join(missing_rows),
+            )
+
+        qbo['SUB_MASS'] = np.vstack(
+            [qbo.get(f'SUB_MASS{i}', default_row) for i in range(1, 7)]
+        )
+
     def update_QBLADE_model(self, qb_vt, inputs, discrete_inputs):
         modopt = self.options['modeling_options']
         precision = int(5) # Number of decimal places to round to
@@ -1267,7 +1289,7 @@ class QBLADELoadCases(ExplicitComponent):
             
             if modopt['flags']['monopile']:
                 qb_vt['QBladeOcean']['ISFLOATING']  =  False
-                qb_vt['QBladeOcean']['SUB_MASS']    =  float(inputs["platform_mass"])
+                self._set_substructure_mass(qb_vt['QBladeOcean'], inputs['platform_mass'])
                 qb_vt['QBladeOcean']['SUB_INER']    = inputs["platform_I_total"][0:3]
                 qb_vt['QBladeOcean']['REF_COG_POS'] = inputs['platform_total_center_of_mass']
                 qb_vt['QBladeOcean']['SUB_HYDROADDEDMASS'] = np.vstack( tuple([qb_vt['QBladeOcean']['SUB_HYDROADDEDMASS'+str(m+1)] for m in range(6)]) )
@@ -1361,7 +1383,7 @@ class QBLADELoadCases(ExplicitComponent):
                 
             elif modopt['flags']['floating']: 
                 qb_vt['QBladeOcean']['ISFLOATING']  =  True
-                qb_vt['QBladeOcean']['SUB_MASS']    =  float(inputs["platform_mass"])
+                self._set_substructure_mass(qb_vt['QBladeOcean'], inputs['platform_mass'])
                 qb_vt['QBladeOcean']['SUB_INER']    = inputs["platform_I_total"][0:3]
                 qb_vt['QBladeOcean']['SUB_HYDROADDEDMASS'] = np.vstack( tuple([qb_vt['QBladeOcean']['SUB_HYDROADDEDMASS'+str(m+1)] for m in range(6)]) )
                 qb_vt['QBladeOcean']['SUB_HYDROSTIFFNESS'] = np.vstack( tuple([qb_vt['QBladeOcean']['SUB_HYDROSTIFFNESS'+str(m+1)] for m in range(6)]) )

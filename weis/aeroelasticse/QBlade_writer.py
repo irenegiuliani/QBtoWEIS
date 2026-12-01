@@ -775,12 +775,18 @@ class InputWriter_QBlade(object):
             f.write('\n')
 
             f.write(f"{'SUB_MASS':<{keyword_length}} - the floater mass matrix is defined at the REF_COG_POS\n")
-            f.write(f"{(self.qb_vt['QBladeOcean']['SUB_MASS']):<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e}\n")
-            f.write(f"{0.0:<.5e} {(self.qb_vt['QBladeOcean']['SUB_MASS']):<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e}\n")
-            f.write(f"{0.0:<.5e} {0.0:<.5e} {self.qb_vt['QBladeOcean']['SUB_MASS']:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e}\n")
-            f.write(f"{0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {self.qb_vt['QBladeOcean']['SUB_INER'][0]:<.5e} {0.0:<.5e} {0.0:<.5e}\n")
-            f.write(f"{0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {self.qb_vt['QBladeOcean']['SUB_INER'][1]:<.5e} {0.0:<.5e}\n")
-            f.write(f"{0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {self.qb_vt['QBladeOcean']['SUB_INER'][2]:<.5e}\n")
+            sub_mass = np.asarray(self.qb_vt['QBladeOcean']['SUB_MASS'])
+            if sub_mass.ndim == 2:
+                for row in sub_mass:
+                    f.write(" ".join('{:>10.5e}'.format(value) for value in row) + "\n")
+            else:
+                # Existing WEIS/WISDEM mass and inertia representation.
+                f.write(f"{(self.qb_vt['QBladeOcean']['SUB_MASS']):<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e}\n")
+                f.write(f"{0.0:<.5e} {(self.qb_vt['QBladeOcean']['SUB_MASS']):<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e}\n")
+                f.write(f"{0.0:<.5e} {0.0:<.5e} {self.qb_vt['QBladeOcean']['SUB_MASS']:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e}\n")
+                f.write(f"{0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {self.qb_vt['QBladeOcean']['SUB_INER'][0]:<.5e} {0.0:<.5e} {0.0:<.5e}\n")
+                f.write(f"{0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {self.qb_vt['QBladeOcean']['SUB_INER'][1]:<.5e} {0.0:<.5e}\n")
+                f.write(f"{0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {0.0:<.5e} {self.qb_vt['QBladeOcean']['SUB_INER'][2]:<.5e}\n")
             f.write('\n')
 
             f.write(f"{'SUB_HYDROADDEDMASS':<{keyword_length}} - the hydrodynamic added mass is defined and applied at the REF_HYDRO_POS \n")
