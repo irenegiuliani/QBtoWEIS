@@ -2037,6 +2037,13 @@ properties:
                         enum: [0, 2]
                         default: 0
                         description: 'Method of computing distributed added-mass force. (0: Only and always on nodes below SWL at the undisplaced position. 2: Up to the instantaneous free surface) [overwrite to 0 when WaveMod = 0 or 6 or when WaveStMod = 0 in SeaState]'
+                    MDivSize:
+                        type: array
+                        default: []
+                        description: Maximum element length for each HydroDyn member (m). Leave empty to use 0.5 m for every member.
+                        items:
+                            type: number
+                            exclusiveMinimum: 0.0
                     MHstLMod:
                         type: array
                         default: []

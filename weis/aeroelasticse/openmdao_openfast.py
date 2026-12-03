@@ -1638,7 +1638,10 @@ class FASTLoadCases(ExplicitComponent):
             fst_vt['HydroDyn']['MemberID'] = imembers
             fst_vt['HydroDyn']['MJointID1'] = fst_vt['HydroDyn']['MPropSetID1'] = N1
             fst_vt['HydroDyn']['MJointID2'] = fst_vt['HydroDyn']['MPropSetID2'] = N2
-            fst_vt['HydroDyn']['MDivSize'] = 0.5*np.ones( fst_vt['HydroDyn']['NMembers'] )
+            mdivsize = modopt['OpenFAST']['HydroDyn']['MDivSize']
+            if mdivsize and len(mdivsize) != fst_vt['HydroDyn']['NMembers']:
+                raise ValueError(f"OpenFAST.HydroDyn.MDivSize must contain one value per HydroDyn member ({fst_vt['HydroDyn']['NMembers']}); received {len(mdivsize)}.")
+            fst_vt['HydroDyn']['MDivSize'] = np.asarray(mdivsize, dtype=float) if mdivsize else 0.5*np.ones(fst_vt['HydroDyn']['NMembers'])
             fst_vt['HydroDyn']['MCoefMod'] = np.ones( fst_vt['HydroDyn']['NMembers'], dtype=np.int_)
             mhstlmod = modopt['OpenFAST']['HydroDyn']['MHstLMod']
             if mhstlmod and len(mhstlmod) != fst_vt['HydroDyn']['NMembers']:
