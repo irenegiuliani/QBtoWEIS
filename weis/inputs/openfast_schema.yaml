@@ -2051,6 +2051,9 @@ properties:
                         items:
                             type: integer
                             enum: [1, 2]
+                    PropPot:
+                        type: boolean
+                        description: Optional potential-flow flag for all HydroDyn members. When specified, this overrides the PropPot values otherwise determined by WEIS.
                     NMOutputs:
                         type: integer
                         minimum: 0
