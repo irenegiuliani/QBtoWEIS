@@ -1676,11 +1676,13 @@ class FASTLoadCases(ExplicitComponent):
                         PropPotBool[k] = modopt["RAFT"]["model_potential"][idx]    
                 fst_vt['HydroDyn']['PropPot'] = PropPotBool
 
-            # A user-specified scalar applies to every HydroDyn member and takes
-            # precedence over the RAFT-based/default assignment above.
-            user_proppot = modopt['OpenFAST']['HydroDyn'].get('PropPot')
-            if user_proppot is not None:
-                fst_vt['HydroDyn']['PropPot'] = [user_proppot] * fst_vt['HydroDyn']['NMembers']
+            # A user-specified per-member vector takes precedence over the
+            # RAFT-based/default assignment above.
+            user_proppot = modopt['OpenFAST']['HydroDyn']['PropPot']
+            if user_proppot:
+                if len(user_proppot) != fst_vt['HydroDyn']['NMembers']:
+                    raise ValueError(f"OpenFAST.HydroDyn.PropPot must contain one value per HydroDyn member ({fst_vt['HydroDyn']['NMembers']}); received {len(user_proppot)}.")
+                fst_vt['HydroDyn']['PropPot'] = user_proppot
 
             if fst_vt['HydroDyn']['NBody'] > 1:
                 raise Exception('Multiple HydroDyn bodies (NBody > 1) is currently not supported in WEIS')
