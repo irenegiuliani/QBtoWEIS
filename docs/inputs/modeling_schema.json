@@ -5887,6 +5887,14 @@
                                         "description": "Minimum start time for coherent structures in RootName.cts"
                                     }
                                 }
+                            },
+                            "analysis_type": {
+                                "type": "string",
+                                "enum": [
+                                    "U",
+                                    "F"
+                                ],
+                                "description": "Custom DLC post-processing selection. U selects ultimate loads only; F selects fatigue only. Omit to preserve legacy selection. Applies to the entire Custom block."
                             }
                         }
                     }

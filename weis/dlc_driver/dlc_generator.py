@@ -514,6 +514,7 @@ class DLCGenerator(object):
 
 
     def generate(self, label, options):
+        if 'analysis_type' in options and (str(label) != 'Custom' or options['analysis_type'] not in ['U', 'F']): raise ValueError('analysis_type is supported only for Custom DLCs and must be U or F')
         if str(label) == 'Custom': options = copy.deepcopy(options)
         # Use schema to determine known_dlcs (weis/inputs/modeling_schema.yaml)
         known_dlcs = self.dlc_schema['DLC']['enum']
@@ -614,6 +615,7 @@ class DLCGenerator(object):
             if idlc.label == 'Custom':
                 idlc.case_id = len(self.cases)
                 idlc.wave_seed1 = case['wave_seed']
+                if 'analysis_type' in dlc_options: idlc.analysis_type = dlc_options['analysis_type']
 
             self.cases.append(idlc)
 
@@ -1507,6 +1509,7 @@ class DLCGenerator(object):
         dlc_options['PSF'] = 1.
         groups = dlc_options.get('user_group', [])
         for group in groups if isinstance(groups, list) else [groups]:
+            if 'analysis_type' in group: raise ValueError('analysis_type must be specified on the Custom DLC block, not in user_group')
             if any(np.size(value) != 1 for value in group.values()): raise ValueError('Custom user_group must contain constants; varying values must belong to correlated environmental rows')
             if set(group).intersection(['wind_speed', 'wind_heading', 'yaw_misalign', 'wind_seed', 'wave_seed', 'wave_seeds', 'wave_height', 'wave_period', 'wave_heading', 'wave_gamma', 'wave_spectrum', 'current_speed', 'current_heading', 'IECturbc', 'probability', 'probabilities', 'environment_index']): raise ValueError('Custom user_group must not override correlated environmental columns')
 

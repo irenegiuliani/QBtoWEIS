@@ -628,10 +628,10 @@ class QBLADELoadCases(ExplicitComponent):
     def _select_dlc_cases(self, dlc_generator):
         """Select tower-fatigue, mooring-fatigue, and ULS case populations.
 
-        Tower fatigue is Custom-only. Mooring fatigue uses Custom cases when
-        present, otherwise all generated IEC cases with Weibull weights.
-        If any non-Custom DLCs are configured, they are the ULS population;
-        otherwise Custom cases are also used for ULS. Selection is based on
+        Tower fatigue uses eligible Custom cases. Mooring fatigue uses those
+        cases when present, otherwise IEC cases with Weibull weights.
+        Explicit U cases join the legacy ULS population; F cases are excluded.
+        Without the flag, non-Custom cases take ULS precedence. Selection uses
         configured cases, never on which simulations happened to succeed.
         """
         if dlc_generator is None:
@@ -647,17 +647,17 @@ class QBLADELoadCases(ExplicitComponent):
             return
 
         labels = tuple(str(case.label) for case in dlc_generator.cases)
-        self._fatigue_case_ids = tuple(i for i, label in enumerate(labels) if label == "Custom")
+        self._fatigue_case_ids = tuple(i for i, case in enumerate(dlc_generator.cases) if case.label == 'Custom' and getattr(case, 'analysis_type', '') != 'U')
         self._mooring_fatigue_case_ids = (
-            self._fatigue_case_ids if self._fatigue_case_ids else tuple(range(len(labels)))
+            self._fatigue_case_ids if self._fatigue_case_ids else tuple(i for i, case in enumerate(dlc_generator.cases) if case.label != 'Custom')
         )
         self._mooring_fatigue_uses_custom_cases = bool(self._fatigue_case_ids)
-        self._uls_case_ids = select_uls_case_ids(labels)
+        self._uls_case_ids = select_uls_case_ids(labels, analysis_types=[getattr(case, 'analysis_type', '') for case in dlc_generator.cases])
 
         if self.tower_fatigue_active and not self._fatigue_case_ids:
-            raise ValueError("Tower fatigue requires at least one Custom DLC.")
+            raise ValueError("Tower fatigue requires at least one Custom DLC eligible for fatigue (analysis_type: F or omitted).")
         if self.mooring_fatigue_active and not self._mooring_fatigue_case_ids:
-            raise ValueError("Mooring fatigue requires at least one generated DLC case (Custom or an IEC DLC such as 1.1 or 1.6).")
+            raise ValueError("Mooring fatigue requires at least one eligible DLC case (Custom with analysis_type F or omitted, or an IEC DLC such as 1.1 or 1.6).")
 
         # Custom probabilities are also consumed by the generic DEL/damage
         # and, when applicable, AEP post-processing. Validate every Custom
@@ -755,16 +755,17 @@ class QBLADELoadCases(ExplicitComponent):
         return {case_id: row_position for row_position, case_id in enumerate(case_ids)}
 
     def _prepare_uls_results(self, summary_stats, extreme_table, dlc_generator, failed_sim_ids, mooring=False):
-        """Return ULS views only when structural tower/mooring loads are used."""
+        """Select ULS views for structural loads, honoring explicit Custom analysis types."""
         flags = self.options["modeling_options"]["flags"]
-        if (dlc_generator is None or self.qb_vt["Turbine"]["NOSTRUCTURE"] or not (flags.get("tower", False) or flags.get("mooring", False))):
+        explicit_analysis = dlc_generator is not None and any(getattr(case, 'analysis_type', '') for case in dlc_generator.cases)
+        if (dlc_generator is None or self.qb_vt["Turbine"]["NOSTRUCTURE"] or not (explicit_analysis or flags.get("tower", False) or flags.get("mooring", False))):
             return summary_stats, extreme_table
 
         self._select_dlc_cases(dlc_generator)
         if mooring:
             labels = [case.label for case in dlc_generator.cases]
             case_ids = select_uls_case_ids(
-                labels, self.mooring_fatigue_constraint_options.get("uls_dlc", [])
+                labels, self.mooring_fatigue_constraint_options.get("uls_dlc", []), [getattr(case, 'analysis_type', '') for case in dlc_generator.cases]
             )
         else:
             case_ids = self._uls_case_ids
@@ -775,8 +776,9 @@ class QBLADELoadCases(ExplicitComponent):
             logger.warning(f"Skipping failed/missing ULS QBlade cases: {missing_uls}.")
 
         rows = [case_to_row[case_id] for case_id in case_ids if case_id in case_to_row]
-        if not rows:
+        if not rows and case_ids:
             raise RuntimeError("No QBlade cases are available for tower/mooring ULS evaluation.")
+        if not case_ids: logger.warning('No DLC cases are selected for ULS; ultimate-load post-processing is skipped.')
         if any(len(events) != len(summary_stats) for events in extreme_table.values()):
             raise RuntimeError("QBlade extreme events are not aligned with summary statistics.")
 
@@ -2208,6 +2210,7 @@ class QBLADELoadCases(ExplicitComponent):
             case_df.insert(0,'global_case_id',np.arange(dlc_generator.n_cases))
             case_df.insert(0,'case_name',case_name)
             case_df['environment_index'] = [getattr(case, 'environment_index', -1) for case in dlc_generator.cases]
+            case_df['analysis_type'] = [getattr(case, 'analysis_type', '') for case in dlc_generator.cases]
             case_df['probability'] = [case.probability for case in dlc_generator.cases]
             case_df['wave_seed'] = [getattr(case, 'wave_seed', case.wave_seed1) for case in dlc_generator.cases]
             text_table = case_df.to_string(index=False)
@@ -2697,6 +2700,13 @@ class QBLADELoadCases(ExplicitComponent):
             outputs['qblade_failed'] = 0
 
         uls_summary_stats, uls_extreme_table = self._prepare_uls_results(summary_stats, extreme_table, dlc_generator, failed_sim_ids)
+        explicit_analysis = dlc_generator is not None and any(getattr(case, 'analysis_type', '') for case in dlc_generator.cases)
+        load_stats, load_extremes = (uls_summary_stats, uls_extreme_table) if explicit_analysis else (summary_stats, extreme_table)
+        uls_available = not explicit_analysis or len(uls_summary_stats) > 0
+        uls_chan_time = chan_time
+        if explicit_analysis and not self.qb_vt['Turbine']['NOSTRUCTURE'] and chan_time:
+            time_rows = self._timeseries_case_row_map(chan_time, dlc_generator.n_cases, failed_sim_ids)
+            uls_chan_time = [chan_time[time_rows[i]] for i in self._uls_case_ids if i in time_rows]
         mooring_uls_summary_stats = None
         if modopt['flags']['mooring']:
             mooring_uls_summary_stats, _ = self._prepare_uls_results(
@@ -2704,21 +2714,21 @@ class QBLADELoadCases(ExplicitComponent):
             )
         
         if not self.qb_vt['Turbine']['NOSTRUCTURE']:
-            if self.options['modeling_options']['flags']['blade']:
-                outputs = self.get_blade_loading(summary_stats, extreme_table, inputs, outputs)
-                outputs = self.get_rotor_loading(summary_stats, outputs)
-            if self.options['modeling_options']['flags']['tower']:
+            if uls_available and self.options['modeling_options']['flags']['blade']:
+                outputs = self.get_blade_loading(load_stats, load_extremes, inputs, outputs)
+                outputs = self.get_rotor_loading(load_stats, outputs)
+            if uls_available and self.options['modeling_options']['flags']['tower']:
                 outputs = self.get_tower_loading(uls_summary_stats, uls_extreme_table, inputs, outputs)
-            if modopt['flags']['monopile']:
+            if uls_available and modopt['flags']['monopile']:
                 try:
-                    outputs = self.get_monopile_loading(summary_stats, extreme_table, inputs, outputs)
+                    outputs = self.get_monopile_loading(load_stats, load_extremes, inputs, outputs)
                 except Exception as e:
                     logger.error(f"[MONOPILE LOADING] Error in get_monopile_loading: {e}", exc_info=True)
                     return outputs
 
             if modopt['flags']['mooring']:
                 try:
-                    outputs = self.get_mooring_loading(mooring_uls_summary_stats, inputs, outputs, modopt)
+                    if not explicit_analysis or len(mooring_uls_summary_stats): outputs = self.get_mooring_loading(mooring_uls_summary_stats, inputs, outputs, modopt)
 
                     if self.mooring_fatigue_active:
                         outputs = self.get_mooring_fatigue_load_sum(
@@ -2743,10 +2753,10 @@ class QBLADELoadCases(ExplicitComponent):
 
             outputs = self.get_weighted_DELs(DELs, damage, discrete_inputs, outputs, dlc_generator, failed_sim_ids)
             
-            outputs = self.get_control_measures(summary_stats, chan_time, inputs, outputs)
+            if uls_available: outputs = self.get_control_measures(load_stats, chan_time, inputs, outputs)
 
-            if modopt['flags']['floating']: # TODO: or (modopt['QBlade']['from_qblade'] and self.qb_vt['Fst']['CompMooring']>0):
-                outputs = self.get_floating_measures(summary_stats, chan_time, inputs, outputs)
+            if uls_available and modopt['flags']['floating']: # TODO: or (modopt['QBlade']['from_qblade'] and self.qb_vt['Fst']['CompMooring']>0):
+                outputs = self.get_floating_measures(load_stats, uls_chan_time, inputs, outputs)
             
             # Save Data
             if modopt['General']['qblade_configuration']['save_timeseries']:
@@ -2878,7 +2888,7 @@ class QBLADELoadCases(ExplicitComponent):
     def get_weighted_DELs(self, DELs, damage, discrete_inputs, outputs, dlc_generator, failed_sim_ids):
         modopt = self.options['modeling_options']
 
-        custom_ids = [i for i, case in enumerate(dlc_generator.cases) if case.label == 'Custom'] if dlc_generator is not None else []
+        custom_ids = [i for i, case in enumerate(dlc_generator.cases) if case.label == 'Custom' and getattr(case, 'analysis_type', '') != 'U'] if dlc_generator is not None else []
 
         if dlc_generator is None:
             if not DELs.index.equals(damage.index):
@@ -2894,7 +2904,7 @@ class QBLADELoadCases(ExplicitComponent):
         # Custom lifetime population. Do not reconstruct them from URef
         # and do not renormalize them.
         # ============================================================
-        if custom_ids:
+        if custom_ids or dlc_generator is not None and all(case.label == 'Custom' for case in dlc_generator.cases):
             case_prob_all = np.asarray([dlc_generator.cases[i].probability for i in custom_ids], dtype=float)
 
             if not np.all(np.isfinite(case_prob_all)) or np.any(case_prob_all < 0.0):
@@ -2902,7 +2912,7 @@ class QBLADELoadCases(ExplicitComponent):
 
             prob_sum = np.sum(case_prob_all)
 
-            if prob_sum <= 0.0:
+            if custom_ids and prob_sum <= 0.0:
                 raise RuntimeError("Custom DLC case probabilities must have a positive sum before fatigue weighting.")
 
             if abs(prob_sum - 1.0) > 1.e-3:
@@ -2966,7 +2976,7 @@ class QBLADELoadCases(ExplicitComponent):
             if standard_fatigue_ids:
                 selected_ids = standard_fatigue_ids
             else:
-                selected_ids = list(range(dlc_generator.n_cases))
+                selected_ids = [i for i, case in enumerate(dlc_generator.cases) if case.label != 'Custom']
 
             # Only successfully returned pCrunch cases can be included.
             active_ids = [case_id for case_id in selected_ids if case_id in case_to_row]

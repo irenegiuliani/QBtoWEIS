@@ -58,16 +58,19 @@ def moordyn_fatigue_channel(line_number, station, num_segs, tolerance=1.0e-8):
     return f"L{line_number}N{node}T"
 
 
-def select_uls_case_ids(labels, requested_labels=None):
+def select_uls_case_ids(labels, requested_labels=None, analysis_types=None):
+    """Keep legacy ULS selection, add explicit U cases and always exclude F cases."""
     labels = tuple(str(label) for label in labels)
+    analysis_types = tuple(analysis_types) if analysis_types is not None else ('',) * len(labels)
+    if len(analysis_types) != len(labels): raise ValueError('DLC labels and analysis types must have equal length.')
     requested = tuple(str(label) for label in (requested_labels or []))
     if requested:
         missing = sorted(set(requested) - set(labels))
         if missing:
             raise ValueError(f"Requested mooring ULS DLC labels are not present: {missing}.")
-        return tuple(i for i, label in enumerate(labels) if label in requested)
+        return tuple(i for i, label in enumerate(labels) if label in requested and analysis_types[i] != 'F')
     non_custom = tuple(i for i, label in enumerate(labels) if label != "Custom")
-    return non_custom or tuple(i for i, label in enumerate(labels) if label == "Custom")
+    return tuple(i for i, label in enumerate(labels) if label != 'Custom' or analysis_types[i] == 'U' or not non_custom and analysis_types[i] != 'F')
 
 
 def fatigue_load_sum(case_histories_kn, probabilities, times, tn_m):

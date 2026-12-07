@@ -570,6 +570,10 @@ properties:
                             default: '1.1'
                             enum: ['1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '2.1', '2.3', '3.1', '3.2', '3.3', '5.1', '6.1', '6.2', '6.3', '6.4', '6.5', '12.1', 'Custom']
                             description: IEC design load case to run. The DLCs currently supported are 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 5.1, 6.1, 6.3, and 6.4
+                        analysis_type:
+                            type: string
+                            enum: ['U', 'F']
+                            description: Custom DLC post-processing selection. U selects ultimate loads only; F selects fatigue only. Omit to preserve legacy selection. Applies to the entire Custom block.
                         wind_speed:
                             type: [array, number]
                             description: Wind speeds for this DLC. If these are defined, ws_bin_size is neglected.

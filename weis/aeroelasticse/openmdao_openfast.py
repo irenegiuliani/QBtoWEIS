@@ -2137,6 +2137,7 @@ class FASTLoadCases(ExplicitComponent):
         case_df.insert(0,'case_name',case_name)
         case_df.insert(0, 'global_case_id', np.arange(dlc_generator.n_cases))
         case_df['environment_index'] = [getattr(case, 'environment_index', -1) for case in dlc_generator.cases]
+        case_df['analysis_type'] = [getattr(case, 'analysis_type', '') for case in dlc_generator.cases]
         case_df['probability'] = [case.probability for case in dlc_generator.cases]
         case_df['wave_seed'] = [getattr(case, 'wave_seed', case.wave_seed1) for case in dlc_generator.cases]
         text_table = case_df.to_string(index=False)
@@ -2344,11 +2345,11 @@ class FASTLoadCases(ExplicitComponent):
     def _mooring_case_sets(self, dlc_generator):
         labels = [str(case.label) for case in dlc_generator.cases]
         uls_ids = select_uls_case_ids(
-            labels, self.mooring_fatigue_constraint_options.get("uls_dlc", [])
+            labels, self.mooring_fatigue_constraint_options.get("uls_dlc", []), [getattr(case, 'analysis_type', '') for case in dlc_generator.cases]
         )
         if not self.mooring_fatigue_active:
             return uls_ids, ()
-        custom_ids = tuple(i for i, label in enumerate(labels) if label == "Custom")
+        custom_ids = tuple(i for i, case in enumerate(dlc_generator.cases) if case.label == 'Custom' and getattr(case, 'analysis_type', '') != 'U')
         probabilities = []
         for case_id in custom_ids:
             probability = float(dlc_generator.cases[case_id].probability)
@@ -2359,7 +2360,7 @@ class FASTLoadCases(ExplicitComponent):
             probabilities.append(probability)
         fatigue_ids = tuple(case_id for case_id, probability in zip(custom_ids, probabilities) if probability > 0.0)
         if self.mooring_fatigue_active and not fatigue_ids:
-            raise ValueError("OpenFAST mooring fatigue requires at least one positive-probability Custom DLC case.")
+            raise ValueError("OpenFAST mooring fatigue requires at least one positive-probability Custom DLC eligible for fatigue (analysis_type: F or omitted).")
         return uls_ids, fatigue_ids
 
     def _get_mooring_loading(self, summary_stats, chan_time, dlc_generator, inputs, outputs):
@@ -2371,10 +2372,10 @@ class FASTLoadCases(ExplicitComponent):
             if failed > 0
         }
         uls_rows = [row_map[case_id] for case_id in uls_ids if case_id in row_map and case_id not in failed_ids]
-        if not uls_rows:
+        if not uls_rows and uls_ids:
             raise RuntimeError("No selected OpenFAST cases are available for mooring ULS evaluation.")
         selected = summary_stats.iloc[uls_rows]
-        for i_line in range(self.n_mooring_lines):
+        for i_line in range(self.n_mooring_lines) if uls_rows else []:
             channel = f"FAIRTEN{i_line + 1}"
             if channel not in selected.columns.get_level_values(0):
                 raise KeyError(f'Missing required OpenFAST MoorDyn ULS channel "{channel}".')
@@ -2454,16 +2455,30 @@ class FASTLoadCases(ExplicitComponent):
         outputs["mooring_fatigue_constr"] = constraint
         return outputs
 
+    def _prepare_uls_results(self, summary_stats, extreme_table, dlc_generator):
+        if not any(getattr(case, 'analysis_type', '') for case in dlc_generator.cases): return summary_stats, extreme_table
+        case_ids = select_uls_case_ids([case.label for case in dlc_generator.cases], analysis_types=[getattr(case, 'analysis_type', '') for case in dlc_generator.cases])
+        row_map = self._fast_result_row_map(summary_stats, 'OpenFAST summary statistics')
+        rows = [row_map[i] for i in case_ids if i in row_map and summary_stats['openfast_failed']['mean'].iloc[row_map[i]] == 0]
+        if not rows and case_ids: raise RuntimeError('No selected OpenFAST cases are available for ULS evaluation.')
+        if not case_ids: logger.warning('No DLC cases are selected for ULS; ultimate-load post-processing is skipped.')
+        if any(len(events) != len(summary_stats) for events in extreme_table.values()): raise RuntimeError('OpenFAST extreme events are not aligned with summary statistics.')
+        return summary_stats.iloc[rows].copy(), {channel: [events[row] for row in rows] for channel, events in extreme_table.items()}
+
     def post_process(self, summary_stats, extreme_table, DELs, damage, case_list, dlc_generator, chan_time, inputs, discrete_inputs, outputs, discrete_outputs):
         modopt = self.options['modeling_options']
+        uls_summary_stats, uls_extreme_table = self._prepare_uls_results(summary_stats, extreme_table, dlc_generator)
+        explicit_analysis = any(getattr(case, 'analysis_type', '') for case in dlc_generator.cases)
+        uls_ids = set(self._fast_result_row_map(uls_summary_stats, 'ULS summary statistics')) if explicit_analysis else set()
+        uls_chan_time = [ts for ts in (chan_time or []) if self._fast_case_id(ts.case_name) in uls_ids] if explicit_analysis else chan_time
 
         # Analysis
-        if self.options['modeling_options']['flags']['blade'] and bool(self.fst_vt['Fst']['CompAero']):
-            outputs, discrete_outputs = self.get_blade_loading(summary_stats, extreme_table, inputs, discrete_inputs, outputs, discrete_outputs)
-        if self.options['modeling_options']['flags']['tower']:
-            outputs = self.get_tower_loading(summary_stats, extreme_table, inputs, outputs)
-        if modopt['flags']['monopile']:
-            outputs = self.get_monopile_loading(summary_stats, extreme_table, inputs, outputs)
+        if len(uls_summary_stats) and self.options['modeling_options']['flags']['blade'] and bool(self.fst_vt['Fst']['CompAero']):
+            outputs, discrete_outputs = self.get_blade_loading(uls_summary_stats, uls_extreme_table, inputs, discrete_inputs, outputs, discrete_outputs)
+        if len(uls_summary_stats) and self.options['modeling_options']['flags']['tower']:
+            outputs = self.get_tower_loading(uls_summary_stats, uls_extreme_table, inputs, outputs)
+        if len(uls_summary_stats) and modopt['flags']['monopile']:
+            outputs = self.get_monopile_loading(uls_summary_stats, uls_extreme_table, inputs, outputs)
 
         # If DLC 1.1 not used, calculate_AEP will just compute average power of simulations
         # (power, Cp and control measures need the aerodynamics, e.g. not with prescribed rotor loads)
@@ -2476,11 +2491,11 @@ class FASTLoadCases(ExplicitComponent):
         if modopt['flags']['mooring']:
             outputs = self._get_mooring_loading(summary_stats, chan_time, dlc_generator, inputs, outputs)
         
-        if bool(self.fst_vt['Fst']['CompAero']):
-            outputs, discrete_outputs = self.get_control_measures(summary_stats, chan_time, inputs, discrete_inputs, outputs, discrete_outputs)
+        if len(uls_summary_stats) and bool(self.fst_vt['Fst']['CompAero']):
+            outputs, discrete_outputs = self.get_control_measures(uls_summary_stats, chan_time, inputs, discrete_inputs, outputs, discrete_outputs)
 
-        if modopt['flags']['floating'] or (modopt['OpenFAST']['from_openfast'] and self.fst_vt['Fst']['CompMooring']>0):
-            outputs, discrete_outputs = self.get_floating_measures(summary_stats, chan_time, inputs, discrete_inputs,outputs, discrete_outputs)
+        if len(uls_summary_stats) and (modopt['flags']['floating'] or (modopt['OpenFAST']['from_openfast'] and self.fst_vt['Fst']['CompMooring']>0)):
+            outputs, discrete_outputs = self.get_floating_measures(uls_summary_stats, uls_chan_time, inputs, discrete_inputs,outputs, discrete_outputs)
 
         # Did any OpenFAST runs fail?
         if modopt['OpenFAST']['flag']:
@@ -2847,7 +2862,7 @@ class FASTLoadCases(ExplicitComponent):
         for k in range(dlc_generator.n_cases):
             U[k] = dlc_generator.cases[k].URef
             
-            if dlc_generator.cases[k].label in ['1.2', '6.4', '7.2', 'Custom']:
+            if dlc_generator.cases[k].label in ['1.2', '6.4', '7.2', 'Custom'] and getattr(dlc_generator.cases[k], 'analysis_type', '') != 'U':
                 ifat.append( k )
 
         # Join each table separately to exact registered identities; missing cases retain no weight.
@@ -2856,7 +2871,7 @@ class FASTLoadCases(ExplicitComponent):
         del_rows = self._fast_result_row_map(DELs, 'DEL table')
         damage_rows = self._fast_result_row_map(damage, 'damage table')
         if set(del_rows) != set(damage_rows): raise RuntimeError('OpenFAST DEL and damage tables contain different case identities')
-        selected = ifat if ifat else list(range(dlc_generator.n_cases))
+        selected = ifat if ifat else [k for k, case in enumerate(dlc_generator.cases) if getattr(case, 'analysis_type', '') != 'U']
         selected = [k for k in selected if k in del_rows]
         U = U[selected]
         DELs = DELs.iloc[[del_rows[k] for k in selected]]
@@ -2876,9 +2891,9 @@ class FASTLoadCases(ExplicitComponent):
 
             # Get wind distribution probabilities, make sure they are normalized
             # This should also take care of averaging across seeds
-            pp = PowerProduction(discrete_inputs['turbine_class'])
-            ws_prob = pp.prob_WindDist(U, disttype='pdf')
-            ws_prob /= ws_prob.sum()
+            pp = PowerProduction(discrete_inputs['turbine_class']) if len(U) else None
+            ws_prob = pp.prob_WindDist(U, disttype='pdf') if len(U) else np.array([])
+            if len(ws_prob): ws_prob /= ws_prob.sum()
 
         # Scale all DELs and damage by probability and collapse over the various DLCs (inner dot product)
         # Also work around NaNs
