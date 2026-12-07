@@ -2,6 +2,7 @@ import numpy as np
 import os
 import logging
 import copy
+import json
 import weis.inputs as sch
 from weis.dlc_driver.turbulence_models import IEC_TurbulenceModels
 from weis.aeroelasticse.CaseGen_General import CaseGen_General
@@ -52,6 +53,10 @@ openfast_input_map = {
     'wave_heading': ("SeaState","WaveDir"),
     'wave_gamma': ("SeaState","WavePkShp"),
     'wave_seed': ("SeaState","WaveSeed1"),
+    'current_speed': ("SeaState", "CurrDIV"),
+    'current_heading': ("SeaState", "CurrDIDir"),
+    'IECturbc': ("TurbSim", "IECturbc"),
+    'wave_spectrum': ("SeaState", "WaveMod"),
 
     'wave_model': ("SeaState","WaveMod"),
     
@@ -127,6 +132,11 @@ qblade_input_map = {
     'WaveHd': ("QBladeOcean","DIRMEAN"),
     'wave_heading': ("QBladeOcean","DIRMEAN"),
     'WaveGamma': ("QBladeOcean","GAMMA"), # check this
+    'wave_gamma': ("QBladeOcean", "GAMMA"),
+    'current_speed': ("QSim", "SHORE_CURR_U"),
+    'current_heading': ("QSim", "SHORE_CURR_DIR"),
+    'IECturbc': ("QTurbSim", "IECturbc"),
+    'wave_spectrum': ("QBladeOcean", "WAVETYPE"),
     'wave_seed': ("QBladeOcean","RANDSEED"),
 
     'wave_model': ("HydroDyn","WAVETYPE"), # needs to do he same as WaveMod 
@@ -221,7 +231,7 @@ class DLCGenerator(object):
             fix_wind_seeds=True, 
             fix_wave_seeds=True, 
             metocean={},
-            dlc_driver_options={},      # note that with this addition, it includes metocean
+            dlc_driver_options=None,      # note that with this addition, it includes metocean
             initial_condition_table = {},
             default_options = {},
             ):
@@ -231,6 +241,9 @@ class DLCGenerator(object):
         self.wind_turbulence_class = wind_turbulence_class
         self.ws_rated = ws_rated
         self.cases = []
+        dlc_driver_options = {} if dlc_driver_options is None else dlc_driver_options
+        self.dlc_driver_options = dlc_driver_options
+        self._seed_flags = (fix_wind_seeds, fix_wave_seeds)
         if fix_wind_seeds:
             self.rng_wind = np.random.default_rng(12345)
         else:
@@ -384,6 +397,60 @@ class DLCGenerator(object):
         return probabilities
 
     def get_metocean(self, options):
+        if options.get('label') == 'Custom':
+            # One ordered table is shared by both solvers and subsequent optimization calls.
+            custom_metocean = self.dlc_driver_options.setdefault('_custom_metocean', {})
+            columns = ['wind_speed', 'wind_seed', 'wave_seeds', 'wind_heading', 'yaw_misalign', 'wave_height', 'wave_period', 'wave_heading', 'wave_gamma', 'wave_spectrum', 'IECturbc', 'current_speed', 'current_heading', 'probabilities', 'n_seeds']
+            cache_key = json.dumps([len(self.openfast_case_inputs), self._seed_flags, {key: remove_numpy(options.get(key, [])) for key in columns}], sort_keys=True)
+            if cache_key in custom_metocean:
+                met = copy.deepcopy(custom_metocean[cache_key])
+                # Preserve RNG consumption for other DLCs following this Custom entry.
+                if not np.size(options['wind_seed']): self.rng_wind.integers(2147483648, size=len(met['wind_speed']), dtype=int)
+                if not np.size(options['wave_seeds']): self.rng_wave.integers(2147483648, size=len(met['wind_speed']), dtype=int)
+                return {key: np.asarray(value) for key, value in met.items()}
+            wind_speed = np.atleast_1d(options['wind_speed']).astype(float)
+            if not len(wind_speed) or np.any(~np.isfinite(wind_speed)) or np.any(wind_speed <= 0): raise ValueError('Custom wind_speed must contain finite positive values for TurbSim')
+            n_rows = max(len(wind_speed), np.atleast_1d(options['probabilities']).size)
+            if len(wind_speed) == 1: wind_speed = np.repeat(wind_speed, n_rows)
+            if len(wind_speed) != n_rows: raise ValueError('Custom wind_speed and probabilities must describe the same environmental rows (or be scalar)')
+            n_repeat = 1 if np.size(options['wind_seed']) else int(options['n_seeds'])
+            if n_repeat < 1 or n_repeat != options['n_seeds'] and not np.size(options['wind_seed']): raise ValueError('Custom n_seeds must be a positive integer')
+            wind_speed = np.repeat(wind_speed, n_repeat)
+            met = {'wind_speed': wind_speed, 'environment_index': np.repeat(np.arange(n_rows), n_repeat)}
+            for key in columns[1:-1]:
+                values = np.atleast_1d(options.get(key, []))
+                if not len(values):
+                    if key in ['wind_seed', 'wave_seeds']:
+                        rng = self.rng_wind if key == 'wind_seed' else self.rng_wave
+                        values = rng.integers(2147483648, size=len(wind_speed), dtype=int)
+                    else:
+                        continue
+                if len(values) == 1: values = np.repeat(values, n_rows)
+                if len(values) == n_rows: values = np.repeat(values, n_repeat)
+                if len(values) != len(wind_speed): raise ValueError(f'Custom {key} must have length 1, {n_rows} (conditions), or {len(wind_speed)} (expanded cases)')
+                if key == 'probabilities':
+                    if np.size(options[key]) not in [1, n_rows]: raise ValueError('Custom probabilities must describe original environmental rows before seed expansion')
+                    values = values.astype(float) / n_repeat
+                elif key == 'wave_spectrum':
+                    if any(value not in ['JONSWAP', 'PM'] for value in values): raise ValueError('Custom wave_spectrum supports JONSWAP and PM only')
+                else:
+                    values = values.astype(float)
+                    if np.any(~np.isfinite(values)): raise ValueError(f'Custom {key} must be finite')
+                    if key in ['wind_seed', 'wave_seeds']:
+                        if np.any(values != np.floor(values)) or np.any(values < -2147483648) or np.any(values > 2147483647): raise ValueError(f'Custom {key} must contain signed 32-bit integers')
+                        values = values.astype(int)
+                    if key in ['wave_height', 'current_speed', 'wave_gamma', 'probabilities'] and np.any(values < 0): raise ValueError(f'Custom {key} must be non-negative')
+                    if key == 'IECturbc' and np.any((values < 0) & (values != -1)): raise ValueError('Custom IECturbc must be -1 (IEC) or non-negative percent')
+                    if key == 'wave_period' and np.any(values <= 0): raise ValueError('Custom wave_period must be positive')
+                    if key == 'wave_gamma' and np.any(((values > 0) & (values < 1)) | (values > 7)): raise ValueError('Custom wave_gamma must be 0 (automatic) or between 1 and 7 for OpenFAST v4.0.2')
+                met[{'wave_seeds': 'wave_seed', 'probabilities': 'probability'}.get(key, key)] = values
+            if np.any(~np.isfinite(met['probability'])) or np.any(met['probability'] < 0) or np.any(met['probability'] * n_repeat > 1) or sum(met['probability']) <= 0: raise ValueError('Custom probabilities must be finite, in [0, 1], with positive total mass')
+            if abs(sum(met['probability']) - 1.) > 1.e-3: logger.warning('Custom probabilities sum to %.6f; preserving partial probability mass.', sum(met['probability']))
+            if 'current_heading' in met and 'current_speed' not in met: raise ValueError('Custom current_heading requires current_speed')
+            if 'current_speed' in met and 'current_heading' not in met: met['current_heading'] = np.zeros(len(wind_speed))
+            if 'wave_spectrum' in met and 'wave_gamma' in met and any(s == 'PM' and g not in [0, 1] for s, g in zip(met['wave_spectrum'], met['wave_gamma'])): raise ValueError('PM spectrum requires wave_gamma 0 or 1')
+            custom_metocean[cache_key] = remove_numpy(copy.deepcopy(met))
+            return met
         wind_speeds_indiv = self.get_wind_speeds(options)
         wind_speed, wind_seed = self.get_wind_seeds(options, wind_speeds_indiv)
         wave_seed = self.get_wave_seeds(options, wind_speed)
@@ -394,7 +461,6 @@ class DLCGenerator(object):
         wave_gamma = self.get_wave_gamma(options)
         wave_heading = self.get_wave_heading(options)
         probabilities = self.get_probabilities(options)
-        is_custom = options.get('label') == 'Custom' or options.get('DLC') == 'Custom'
 
         if len(wind_heading) == 1:
             wind_heading = np.repeat(wind_heading, len(wind_speed))
@@ -407,29 +473,6 @@ class DLCGenerator(object):
             yaw_misalign = np.repeat(yaw_misalign, len(wind_speed))
         elif len(yaw_misalign) == len(wind_speeds_indiv) and len(yaw_misalign) != len(wind_speed):
             yaw_misalign = np.repeat(yaw_misalign, len(wind_speed) // len(wind_speeds_indiv))
-
-        if is_custom:
-            n_rows = len(wind_speeds_indiv)
-            if len(probabilities) != n_rows:
-                raise Exception("Custom DLC probabilities must have the same length as the lookup-table wind speeds")
-            prob_sum = sum(probabilities)
-            if prob_sum <= 0.0:
-                raise Exception("Custom DLC probabilities must have a positive sum")
-            if abs(prob_sum - 1.) > 1.e-3:
-                logger.warning(f"WARNING: Custom DLC probabilities sum to {prob_sum:.6f}, not 1.0. Fatigue weighting will use the provided partial probability mass.")
-            if len(wind_speed) % n_rows != 0:
-                raise Exception("Custom DLC wind speeds could not be expanded evenly across seeds")
-
-            n_repeat = int(len(wind_speed) / n_rows)
-            probabilities = np.repeat(probabilities / n_repeat, n_repeat)
-            if len(wave_height) == n_rows:
-                wave_height = np.repeat(wave_height, n_repeat)
-            if len(wave_period) == n_rows:
-                wave_period = np.repeat(wave_period, n_repeat)
-            if len(wave_gamma) == n_rows:
-                wave_gamma = np.repeat(wave_gamma, n_repeat)
-            if len(wave_heading) == n_rows:
-                wave_heading = np.repeat(wave_heading, n_repeat)
 
         if len(wind_seed) > 1 and len(wind_seed) != len(wind_speed):
             raise Exception("The vector of wind_seed must have either length=1 or the same length of wind speeds")
@@ -445,7 +488,7 @@ class DLCGenerator(object):
             raise Exception("The vector of wave heading must have either length=1 or the same length of wind speeds")
         if len(probabilities) > 1 and len(probabilities) != len(wind_speed):
             raise Exception("The vector of probabilities must have either length=1 or the same length of wind speeds")
-        if len(probabilities) > 0 and not is_custom:
+        if len(probabilities) > 0:
             prob_sum = sum(probabilities)
             if prob_sum <= 0.0:
                 raise Exception("The vector of probabilities must have a positive sum")
@@ -471,6 +514,7 @@ class DLCGenerator(object):
 
 
     def generate(self, label, options):
+        if str(label) == 'Custom': options = copy.deepcopy(options)
         # Use schema to determine known_dlcs (weis/inputs/modeling_schema.yaml)
         known_dlcs = self.dlc_schema['DLC']['enum']
         self.OF_dlccaseinputs = {key: None for key in known_dlcs}
@@ -517,6 +561,8 @@ class DLCGenerator(object):
 
         wind_group = next(group for group in generic_case_inputs if 'wind_speed' in group)
         wind_group.append('wind_heading')
+        if dlc_options['label'] == 'Custom':
+            wind_group.extend(key for key in ['environment_index', 'wave_gamma', 'wave_spectrum', 'IECturbc', 'current_speed', 'current_heading'] if key in met_options)
         if len(met_options['yaw_misalign']) == len(met_options['wind_speed']):
             wind_group.append('yaw_misalign')
             for group in list(generic_case_inputs):
@@ -564,6 +610,10 @@ class DLCGenerator(object):
             # Apply case_list info to idlc
             for key in case:
                 setattr(idlc,key,case[key])
+
+            if idlc.label == 'Custom':
+                idlc.case_id = len(self.cases)
+                idlc.wave_seed1 = case['wave_seed']
 
             self.cases.append(idlc)
 
@@ -728,7 +778,7 @@ class DLCGenerator(object):
         case_inputs_openfast = {}
         for i_group, generic_case_group in enumerate(generic_case_inputs):
             for generic_input in generic_case_group:
-                if generic_input == 'probability':
+                if generic_input in ['probability', 'environment_index']:
                     continue
                 
                 if generic_input not in self.openfast_input_map.keys():
@@ -744,13 +794,28 @@ class DLCGenerator(object):
                 else:
                     case_inputs_openfast[openfast_input] = {'vals': comb_options[generic_input], 'group': i_group}
 
+        if comb_options.get('label') == ['Custom']:
+            case_inputs_openfast[('ElastoDyn', 'NacYaw')]['vals'] = [180 - (180 - (yaw - heading)) % 360 for yaw, heading in zip(comb_options['yaw_misalign'], comb_options['wind_heading'])]
+            # Custom wave headings retain the existing OpenFAST (+X toward +Y) convention.
+            # QBlade's wave direction is clockwise; yaw and wind already have matching conventions.
+            case_inputs_openfast[('SeaState', 'WaveDir')]['vals'] = [180 - (180 - heading) % 360 for heading in comb_options['wave_heading']]
+            if ('SeaState', 'WavePkShp') in case_inputs_openfast:
+                case_inputs_openfast[('SeaState', 'WavePkShp')]['vals'] = ['DEFAULT' if gamma == 0 else gamma for gamma in comb_options['wave_gamma']]
+            if ('SeaState', 'WaveMod') in case_inputs_openfast and comb_options.get('wave_spectrum'):
+                case_inputs_openfast[('SeaState', 'WaveMod')]['vals'] = [2] * len(comb_options['wave_spectrum'])
+                gamma = comb_options.get('wave_gamma', [0.] * len(comb_options['wave_spectrum']))
+                case_inputs_openfast[('SeaState', 'WavePkShp')] = {'vals': [1. if spectrum == 'PM' else ('DEFAULT' if g == 0 else g) for spectrum, g in zip(comb_options['wave_spectrum'], gamma)], 'group': case_inputs_openfast[('SeaState', 'WaveMod')]['group']}
+            if ('SeaState', 'CurrDIV') in case_inputs_openfast:
+                group = case_inputs_openfast[('SeaState', 'CurrDIV')]['group']
+                case_inputs_openfast[('SeaState', 'CurrDIDir')]['vals'] = [180 - (180 - heading) % 360 for heading in comb_options['current_heading']]
+                for key, value in [('CurrMod', 1), ('CurrSSV0', 0.), ('CurrNSV0', 0.)]: case_inputs_openfast[('SeaState', key)] = {'vals': [value] * len(comb_options['wind_speed']), 'group': group}
         return case_inputs_openfast
     
     def map_generic_to_qblade(self,generic_case_inputs, comb_options):
         case_inputs_qblade = {}
         for i_group, generic_case_group in enumerate(generic_case_inputs):
             for generic_input in generic_case_group:
-                if generic_input == 'probability':
+                if generic_input in ['probability', 'environment_index']:
                     continue
 
                 if generic_input not in self.qblade_input_map.keys():
@@ -766,6 +831,27 @@ class DLCGenerator(object):
                 else:
                     case_inputs_qblade[qblade_input] = {'vals': comb_options[generic_input], 'group': i_group}
 
+        if comb_options.get('label') == ['Custom']:
+            case_inputs_qblade[('QSim', 'INITIAL_YAW')]['vals'] = [180 - (180 - (yaw - heading)) % 360 for yaw, heading in zip(comb_options['yaw_misalign'], comb_options['wind_heading'])]
+            wave_model = case_inputs_qblade.pop(('HydroDyn', 'WAVETYPE'))
+            if any(model != 2 for model in wave_model['vals']): raise ValueError('Custom shared wave generation currently supports JONSWAP/PM (wave_model=2) only')
+            if ('QBladeOcean', 'WAVETYPE') not in case_inputs_qblade: case_inputs_qblade[('QBladeOcean', 'WAVETYPE')] = {'vals': [3] * len(wave_model['vals']), 'group': wave_model['group']}
+            key = ('QBladeOcean', 'DIRMEAN')
+            case_inputs_qblade[key]['vals'] = [-heading for heading in comb_options['wave_heading']]
+            if ('QBladeOcean', 'GAMMA') in case_inputs_qblade:
+                group = case_inputs_qblade[('QBladeOcean', 'GAMMA')]['group']
+                case_inputs_qblade[('QBladeOcean', 'AUTOGAMMA')] = {'vals': [gamma == 0 for gamma in comb_options['wave_gamma']], 'group': group}
+                case_inputs_qblade[('QBladeOcean', 'GAMMA')]['vals'] = [1. if gamma == 0 else gamma for gamma in comb_options['wave_gamma']]
+            if comb_options.get('wave_spectrum'):
+                group = case_inputs_qblade[('QBladeOcean', 'WAVETYPE')]['group']
+                case_inputs_qblade[('QBladeOcean', 'WAVETYPE')]['vals'] = [3] * len(comb_options['wave_spectrum'])
+                gamma = comb_options.get('wave_gamma', [0.] * len(comb_options['wave_spectrum']))
+                case_inputs_qblade[('QBladeOcean', 'GAMMA')] = {'vals': [1. if spectrum == 'PM' or g == 0 else g for spectrum, g in zip(comb_options['wave_spectrum'], gamma)], 'group': group}
+                case_inputs_qblade[('QBladeOcean', 'AUTOGAMMA')] = {'vals': [spectrum != 'PM' and g == 0 for spectrum, g in zip(comb_options['wave_spectrum'], gamma)], 'group': group}
+            if ('QSim', 'SHORE_CURR_U') in case_inputs_qblade:
+                group = case_inputs_qblade[('QSim', 'SHORE_CURR_U')]['group']
+                case_inputs_qblade[('QSim', 'SHORE_CURR_DIR')]['vals'] = [-heading for heading in comb_options['current_heading']]
+                for key in ['SURF_CURR_U', 'SUB_CURR_U']: case_inputs_qblade[('QSim', key)] = {'vals': [0.] * len(comb_options['wind_speed']), 'group': group}
         return case_inputs_qblade
 
     def generate_1p1(self, dlc_options):
@@ -1419,10 +1505,14 @@ class DLCGenerator(object):
         dlc_options['sea_state'] = 'custom'
         dlc_options['IEC_WindType'] = 'NTM'
         dlc_options['PSF'] = 1.
+        groups = dlc_options.get('user_group', [])
+        for group in groups if isinstance(groups, list) else [groups]:
+            if any(np.size(value) != 1 for value in group.values()): raise ValueError('Custom user_group must contain constants; varying values must belong to correlated environmental rows')
+            if set(group).intersection(['wind_speed', 'wind_heading', 'yaw_misalign', 'wind_seed', 'wave_seed', 'wave_seeds', 'wave_height', 'wave_period', 'wave_heading', 'wave_gamma', 'wave_spectrum', 'current_speed', 'current_heading', 'IECturbc', 'probability', 'probabilities', 'environment_index']): raise ValueError('Custom user_group must not override correlated environmental columns')
 
         # Custom DLCs require explicit lookup-table sea states and probabilities
         for key in ['wind_speed', 'wave_height', 'wave_period', 'wave_heading', 'probabilities']:
-            if len(dlc_options[key]) == 0:
+            if np.size(dlc_options[key]) == 0:
                 raise Exception(f'Custom DLC requires {key} to be defined')
 
         # Set yaw_misalign, else default

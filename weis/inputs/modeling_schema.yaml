@@ -571,7 +571,7 @@ properties:
                             enum: ['1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '2.1', '2.3', '3.1', '3.2', '3.3', '5.1', '6.1', '6.2', '6.3', '6.4', '6.5', '12.1', 'Custom']
                             description: IEC design load case to run. The DLCs currently supported are 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 5.1, 6.1, 6.3, and 6.4
                         wind_speed:
-                            type: array
+                            type: [array, number]
                             description: Wind speeds for this DLC. If these are defined, ws_bin_size is neglected.
                             default: []
                             items:
@@ -601,7 +601,7 @@ properties:
                             maximum: 100
                             description: Number of azimuth initial conditions to use (primarily during DLC 5.1)
                         wind_seed:
-                            type: array
+                            type: [array, integer]
                             default: []
                             description: Array of turbulent wind seeds for TurbSim. If these are defined, n_seeds is neglected.
                             items:
@@ -610,7 +610,7 @@ properties:
                                 minItems: 1
                                 uniqueItems: true
                         wave_seeds:
-                            type: array
+                            type: [array, integer]
                             default: []
                             description: Wave random number generator seeds for HydroDyn
                             items:
@@ -619,8 +619,8 @@ properties:
                                 minItems: 1
                                 uniqueItems: true
                         wind_heading:
-                            type: array
-                            description: Wind direction from north. This array must currently have either length=1, i.e. one constant value, or the same length of the array wind_speed.
+                            type: [array, number]
+                            description: Wind propagation heading clockwise from global +X toward -Y (degrees). This array must currently have either length=1, i.e. one constant value, or the same length of the array wind_speed.
                             default: [0.]
                             items:
                                 type: number
@@ -629,8 +629,8 @@ properties:
                                 minimum: -360.0
                                 maximum: 360.0
                         yaw_misalign:
-                            type: array
-                            description: Alignment of the nacelle with respect to north. This array must currently have either length=1, i.e. one constant value, or the same length of the array wind_speed. Default depends on DLC, specified in dlc_generator.
+                            type: [array, number]
+                            description: For Custom, relative rotor yaw offset in degrees from the mean wind direction; zero is aligned for any wind_heading, and positive offset turns the rotor counter-clockwise about global +Z relative to the wind. Solver nacelle yaw is yaw_misalign - wind_heading, wrapped to (-180, 180]. Other DLCs retain their existing yaw convention. This array must currently have either length=1, i.e. one constant value, or the same length of the array wind_speed. Default depends on DLC, specified in dlc_generator.
                             items:
                                 type: number
                                 unit: deg
@@ -638,12 +638,13 @@ properties:
                                 minimum: -180.0
                                 maximum: 180.0
                         wave_spectrum:
-                            type: array
-                            description: Spectrum of the waves. This array must currently have either length=1, i.e. one constant spectrum, or the same length of the array wind_speed
+                            type: [array, string]
+                            description: Custom wave spectrum per environmental row (JONSWAP or PM). Omit to preserve the solver template spectrum. PM is JONSWAP with gamma=1. The legacy unit value remains accepted for other DLCs.
+                            default: []
                             #default: ["JONSWAP"]
                             items:
-                                type: str
-                                enum: ["JONSWAP","unit"]
+                                type: string
+                                enum: ["JONSWAP","PM","unit"]
                                 minItems: 1
                         turbine_status:
                             type: string
@@ -651,7 +652,7 @@ properties:
                             default: operating
                             enum: ['operating','parked-idling','parked-still']
                         wave_period:
-                            type: array
+                            type: [array, number]
                             description: Period between waves. If this array is populated by the user, then the field metocean_conditions is neglected. If wave_period is not defined, metocean_conditions will be used, either in the values provided by the user or with its default values (the first option is highly recommended).
                             default: []
                             items:
@@ -661,7 +662,7 @@ properties:
                                 minimum: 0.0
                                 maximum: 1000.0
                         wave_height:
-                            type: array
+                            type: [array, number]
                             description: Height of the waves. If this array is populated by the user, then the field metocean_conditions is neglected. If wave_height is not defined, metocean_conditions will be used, either in the values provided by the user or with its default values (the first option is highly recommended).
                             default: []
                             items:
@@ -671,8 +672,8 @@ properties:
                                 minimum: 0.0
                                 maximum: 100.0
                         wave_heading:
-                            type: array
-                            description: Heading of the waves with respect to north. This array must currently have either length=1, i.e. one constant value, or the same length of the array wind_speed
+                            type: [array, number]
+                            description: Wave propagation heading counter-clockwise from global +X toward +Y (degrees). Custom mapping reverses this sign for QBlade. This array must currently have either length=1, i.e. one constant value, or the same length of the array wind_speed
                             default: [0.]
                             items:
                                 type: number
@@ -681,8 +682,8 @@ properties:
                                 minimum: -180.0
                                 maximum: 180.0
                         wave_gamma:
-                            type: array
-                            description: Peak-shape parameter of incident wave spectrum. If 0, the default from IEC61400-3 / HydroDyn is used. This array must currently have either length=1, i.e. one constant value, or the same length of the array wind_speed
+                            type: [array, number]
+                            description: Peak-shape parameter of incident wave spectrum (Custom supports 1 through 7). If 0, the default from IEC61400-3 / HydroDyn is used. This array must currently have either length=1, i.e. one constant value, or the same length of the array wind_speed
                             default: [0.]
                             items:
                                 type: number
@@ -690,7 +691,7 @@ properties:
                                 minimum: 0.0
                                 maximum: 10.0
                         probabilities:
-                            type: array
+                            type: [array, number]
                             description: Probability of occurrance for each case. This entry is relevant for fatigue DLCs, including DLC 1.2, 6.4, and Custom. For Custom, this array must define the probability of each lookup-table row before seed expansion.
                             default: [1.]
                             items:
@@ -698,6 +699,29 @@ properties:
                                 minItems: 1
                                 minimum: 0.
                                 maximum: 1.
+                        IECturbc:
+                            type: [array, number]
+                            default: []
+                            description: Custom turbulence intensity per environmental row in percent, passed to TurbSim IECturbc; -1 selects the IEC turbulence class for that row. Omit to retain the existing turbulent_wind IEC setting.
+                            items:
+                                type: number
+                                minimum: -1.0
+                                unit: percent
+                        current_speed:
+                            type: [array, number]
+                            default: []
+                            description: Custom depth-independent current speed per environmental row. When specified, replaces near-surface and sub-surface template currents in both solvers.
+                            items:
+                                type: number
+                                minimum: 0.0
+                                unit: m/s
+                        current_heading:
+                            type: [array, number]
+                            default: []
+                            description: Custom depth-independent current propagation heading, counter-clockwise from global +X toward +Y. Defaults to zero when current_speed is supplied.
+                            items:
+                                type: number
+                                unit: deg
                         IEC_WindType:
                             type: string
                             default: NTM
@@ -904,7 +928,7 @@ properties:
                                     type: number
                                     unit: '(-)'
                                     default: -1
-                                    description: Turbulence intensity (fraction) for custom DLCs, if default (-1), the class letter will be used
+                                    description: TurbSim turbulence intensity in percent; if default (-1), the IEC class letter will be used. Custom row-specific IECturbc overrides this value.
                                 ZJetMax:
                                     type: string
                                     default: default

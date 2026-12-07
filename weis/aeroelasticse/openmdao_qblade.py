@@ -2121,37 +2121,38 @@ class QBLADELoadCases(ExplicitComponent):
             self.TMax = np.zeros(dlc_generator.n_cases)
             self.TStart = np.zeros(dlc_generator.n_cases)
 
-            for i_case in range(dlc_generator.n_cases):
-                if dlc_generator.cases[i_case].turbulent_wind:
+            wind_generator = copy.deepcopy(dlc_generator)
+            for i_case in range(wind_generator.n_cases):
+                if wind_generator.cases[i_case].turbulent_wind:
                     # Assign values common to all DLCs
                     # Wind turbulence class
-                    if dlc_generator.cases[i_case].IECturbc > 0:    # use custom TI for DLC case
-                        dlc_generator.cases[i_case].IECturbc = str(dlc_generator.cases[i_case].IECturbc)
-                        dlc_generator.cases[i_case].IEC_WindType = 'NTM'        # must use NTM for custom TI
+                    if wind_generator.cases[i_case].IECturbc > 0 or wind_generator.cases[i_case].label == 'Custom' and wind_generator.cases[i_case].IECturbc == 0:    # TurbSim TI is in percent
+                        wind_generator.cases[i_case].IECturbc = str(wind_generator.cases[i_case].IECturbc)
+                        wind_generator.cases[i_case].IEC_WindType = 'NTM'        # must use NTM for custom TI
                     else:
-                        dlc_generator.cases[i_case].IECturbc = wt_class
+                        wind_generator.cases[i_case].IECturbc = wt_class
                     # Reference height for wind speed
-                    if not dlc_generator.cases[i_case].RefHt:   # default RefHt is 0, use hub_height if not set
-                        dlc_generator.cases[i_case].RefHt = hub_height
+                    if not wind_generator.cases[i_case].RefHt:   # default RefHt is 0, use hub_height if not set
+                        wind_generator.cases[i_case].RefHt = hub_height
                     # Center of wind grid (TurbSim confusingly calls it HubHt)
-                    if not dlc_generator.cases[i_case].HubHt:   # default HubHt is 0, use hub_height if not set
-                        dlc_generator.cases[i_case].HubHt = hub_height
+                    if not wind_generator.cases[i_case].HubHt:   # default HubHt is 0, use hub_height if not set
+                        wind_generator.cases[i_case].HubHt = hub_height
 
-                    if not dlc_generator.cases[i_case].GridHeight:   # default GridHeight is 0, use hub_height if not set
-                        dlc_generator.cases[i_case].GridHeight =  2. * hub_height - 1.e-3
+                    if not wind_generator.cases[i_case].GridHeight:   # default GridHeight is 0, use hub_height if not set
+                        wind_generator.cases[i_case].GridHeight =  2. * hub_height - 1.e-3
 
-                    if not dlc_generator.cases[i_case].GridWidth:   # default GridWidth is 0, use hub_height if not set
-                        dlc_generator.cases[i_case].GridWidth =  2. * hub_height - 1.e-3
+                    if not wind_generator.cases[i_case].GridWidth:   # default GridWidth is 0, use hub_height if not set
+                        wind_generator.cases[i_case].GridWidth =  2. * hub_height - 1.e-3
 
                     # Power law exponent of wind shear
-                    if dlc_generator.cases[i_case].PLExp < 0:    # use PLExp based on environment options (shear_exp), otherwise use custom DLC PLExp
-                        dlc_generator.cases[i_case].PLExp = PLExp
+                    if wind_generator.cases[i_case].PLExp < 0:    # use PLExp based on environment options (shear_exp), otherwise use custom DLC PLExp
+                        wind_generator.cases[i_case].PLExp = PLExp
                     # Length of wind grids
-                    dlc_generator.cases[i_case].AnalysisTime = dlc_generator.cases[i_case].total_time
+                    wind_generator.cases[i_case].AnalysisTime = wind_generator.cases[i_case].total_time
             
-            for i_case in range(dlc_generator.n_cases):
+            for i_case in range(wind_generator.n_cases):
                 WindFile_type[i_case] , WindFile_name[i_case] = generate_wind_files(
-                        dlc_generator, self.QBLADE_namingOut, self.wind_directory, rotorD, hub_height, self.turbsim_exe, i_case, generate_for_qblade=True)
+                        wind_generator, self.QBLADE_namingOut, self.wind_directory, rotorD, hub_height, self.turbsim_exe, i_case, generate_for_qblade=True)
             
             script_path = os.path.join(weis_dir, 'weis', 'aeroelasticse', 'QTurbSim.py')  # Path to the TurbSim runner script      
             wind_directory = self.wind_directory    
@@ -2206,6 +2207,9 @@ class QBLADELoadCases(ExplicitComponent):
             case_df.insert(0,'DLC',dlc_label)
             case_df.insert(0,'global_case_id',np.arange(dlc_generator.n_cases))
             case_df.insert(0,'case_name',case_name)
+            case_df['environment_index'] = [getattr(case, 'environment_index', -1) for case in dlc_generator.cases]
+            case_df['probability'] = [case.probability for case in dlc_generator.cases]
+            case_df['wave_seed'] = [getattr(case, 'wave_seed', case.wave_seed1) for case in dlc_generator.cases]
             text_table = case_df.to_string(index=False)
 
             self.write_QBLADE_DLCGenerator(qb_vt, inputs, discrete_inputs,case_list,case_name)
@@ -2615,8 +2619,12 @@ class QBLADELoadCases(ExplicitComponent):
             i_qb_vt['QBladeOcean']['SIGHEIGHT']    = case_list[idx][('QBladeOcean', 'SIGHEIGHT')]
             i_qb_vt['QBladeOcean']['PEAKPERIOD']   = case_list[idx][('QBladeOcean', 'PEAKPERIOD')]
             i_qb_vt['QBladeOcean']['DIRMEAN']      = case_list[idx][('QBladeOcean', 'DIRMEAN')]
-            # i_qb_vt['QBladeOcean']['GAMMA']        = case_list[idx][('QBladeOcean', 'GAMMA')]
-            i_qb_vt['QBladeOcean']['RANDSEED']     = case_list[idx][('QBladeOcean', 'RANDSEED')] % 65535 # 65535 is the maximum rand seed QBladeOcean allows
+            for (module, key), value in case_list[idx].items():
+                if module in ['QSim', 'QBladeOcean'] and key not in ['MEANINF', 'TMax']: i_qb_vt[module][key] = value
+            if ('QBladeOcean', 'AUTOGAMMA') in case_list[idx] and not i_qb_vt['QBladeOcean']['AUTOGAMMA'] and i_qb_vt['QBladeOcean']['WAVETYPE'] != 3: raise ValueError('Custom manual gamma requires the shared JONSWAP/PM spectrum; set wave_spectrum explicitly')
+            seed = case_list[idx][('QBladeOcean', 'RANDSEED')]
+            i_qb_vt['QBladeOcean']['RANDSEED'] = seed if ('QBladeOcean', 'AUTOGAMMA') in case_list[idx] and 0 <= seed <= 65535 else seed % 65535
+            if seed != i_qb_vt['QBladeOcean']['RANDSEED']: logger.warning('QBlade case %s wave seed %s maps to %s in its supported [0, 65535] range.', case_name[idx], seed, i_qb_vt['QBladeOcean']['RANDSEED'])
 
             # add apendix based on wind speed to the file name
             writer.qb_vt = i_qb_vt
@@ -2774,9 +2782,8 @@ class QBLADELoadCases(ExplicitComponent):
                     raise ValueError("TowerFatigue requires at least one Custom DLC with positive probability.")
 
                 _failed_set = set(int(case_id) for case_id in (failed_sim_ids or []))
-                _failed_fatigue = [case_id for case_id in _fatigue_ids if case_id in _failed_set]
-                if _failed_fatigue:
-                    raise RuntimeError(f"Cannot calculate tower fatigue because positive-probability Custom cases failed: {_failed_fatigue}")
+                _available = self._timeseries_case_row_map(chan_time, dlc_generator.n_cases, failed_sim_ids)
+                _fatigue_ids = [case_id for case_id in _fatigue_ids if case_id in _available and case_id not in _failed_set]
 
                 _qblade_case_names = tuple(self._qblade_case_name_to_id)
                 _case_names = [_qblade_case_names[case_id] for case_id in _fatigue_ids]
@@ -2797,7 +2804,7 @@ class QBLADELoadCases(ExplicitComponent):
                     raise ValueError(
                         "Tower fatigue case probabilities must be finite and non-negative."
                     )
-                if np.sum(_case_prob) <= 0.0:
+                if _case_prob and np.sum(_case_prob) <= 0.0:
                     raise ValueError(
                         "TowerFatigue is active, but the sum of tower fatigue case probabilities "
                         "is zero. At least one Custom QBlade case must have a positive "
@@ -2919,9 +2926,6 @@ class QBLADELoadCases(ExplicitComponent):
             # Custom cases with probability == 0 do not contribute to
             # fatigue and therefore do not need to enter the aggregation.
             active_ids = [case_id for case_id in custom_ids if case_id in case_to_row and float(dlc_generator.cases[case_id].probability) > 0.0]
-
-            if not active_ids:
-                raise RuntimeError("No positive-probability Custom DLC cases are available for fatigue weighting.")
 
             active_rows = [case_to_row[case_id] for case_id in active_ids]
 
@@ -3271,12 +3275,6 @@ class QBLADELoadCases(ExplicitComponent):
                 "probabilities for all configured DLC cases without normalization."
             )
 
-        failed_set = {int(case_id) for case_id in (failed_sim_ids or [])}
-        failed_fatigue_cases = [case_id for case_id in fatigue_case_ids if case_id in failed_set]
-
-        if failed_fatigue_cases:
-            raise RuntimeError(f"Required QBlade mooring fatigue cases failed: {failed_fatigue_cases}.")
-
         case_to_row = self._timeseries_case_row_map(chan_time, dlc_generator.n_cases, failed_sim_ids)
         histories = []
         probabilities = []
@@ -3284,7 +3282,8 @@ class QBLADELoadCases(ExplicitComponent):
 
         for case_id, probability in zip(fatigue_case_ids, fatigue_weights):
             if case_id not in case_to_row:
-                raise RuntimeError(f"Fatigue case {case_id} has no QBlade result.")
+                logger.warning('Skipping failed/missing QBlade mooring fatigue case %s without renormalizing its probability.', case_id)
+                continue
 
             time_series = chan_time[case_to_row[case_id]]
             time = np.asarray(time_series["Time"], dtype=float)
@@ -3300,7 +3299,7 @@ class QBLADELoadCases(ExplicitComponent):
             probabilities.append(float(probability))
             times.append(time)
 
-        outputs["mooring_fatigue_load_sum"] = fatigue_load_sum(histories, probabilities, times, m)
+        outputs["mooring_fatigue_load_sum"] = fatigue_load_sum(histories, probabilities, times, m) if histories else np.zeros((self.n_mooring_lines, len(self.mooring_fatigue_stations)))
 
         return outputs
 

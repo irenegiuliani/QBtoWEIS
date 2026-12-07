@@ -96,7 +96,7 @@ class TestIECWind(unittest.TestCase):
         )
         np.testing.assert_allclose(
             dlc_generator.qblade_case_inputs[-1][('QSim', 'INITIAL_YAW')]['vals'],
-            [0.0, 0.0, 2.0, 2.0],
+            [-5.0, -5.0, -8.0, -8.0],
         )
 
     def test_generator(self):

@@ -2037,37 +2037,38 @@ class FASTLoadCases(ExplicitComponent):
         self.TMax = np.zeros(dlc_generator.n_cases)
         self.TStart = np.zeros(dlc_generator.n_cases)
 
-        for i_case in range(dlc_generator.n_cases):
-            if dlc_generator.cases[i_case].turbulent_wind:
+        wind_generator = copy.deepcopy(dlc_generator)
+        for i_case in range(wind_generator.n_cases):
+            if wind_generator.cases[i_case].turbulent_wind:
                 # Assign values common to all DLCs
                 # Wind turbulence class
-                if dlc_generator.cases[i_case].IECturbc > 0:    # use custom TI for DLC case
-                    dlc_generator.cases[i_case].IECturbc = str(dlc_generator.cases[i_case].IECturbc)
-                    dlc_generator.cases[i_case].IEC_WindType = 'NTM'        # must use NTM for custom TI
+                if wind_generator.cases[i_case].IECturbc > 0 or wind_generator.cases[i_case].label == 'Custom' and wind_generator.cases[i_case].IECturbc == 0:    # TurbSim TI is in percent
+                    wind_generator.cases[i_case].IECturbc = str(wind_generator.cases[i_case].IECturbc)
+                    wind_generator.cases[i_case].IEC_WindType = 'NTM'        # must use NTM for custom TI
                 else:
-                    dlc_generator.cases[i_case].IECturbc = wt_class
+                    wind_generator.cases[i_case].IECturbc = wt_class
                 # Reference height for wind speed
-                if not dlc_generator.cases[i_case].RefHt:   # default RefHt is 0, use hub_height if not set
-                    dlc_generator.cases[i_case].RefHt = hub_height
+                if not wind_generator.cases[i_case].RefHt:   # default RefHt is 0, use hub_height if not set
+                    wind_generator.cases[i_case].RefHt = hub_height
                 # Center of wind grid (TurbSim confusingly calls it HubHt)
-                if not dlc_generator.cases[i_case].HubHt:   # default HubHt is 0, use hub_height if not set
-                    dlc_generator.cases[i_case].HubHt = hub_height
+                if not wind_generator.cases[i_case].HubHt:   # default HubHt is 0, use hub_height if not set
+                    wind_generator.cases[i_case].HubHt = hub_height
 
-                if not dlc_generator.cases[i_case].GridHeight:   # default GridHeight is 0, use hub_height if not set
-                    dlc_generator.cases[i_case].GridHeight =  2. * hub_height - 1.e-3
+                if not wind_generator.cases[i_case].GridHeight:   # default GridHeight is 0, use hub_height if not set
+                    wind_generator.cases[i_case].GridHeight =  2. * hub_height - 1.e-3
 
-                if not dlc_generator.cases[i_case].GridWidth:   # default GridWidth is 0, use hub_height if not set
-                    dlc_generator.cases[i_case].GridWidth =  2. * hub_height - 1.e-3
+                if not wind_generator.cases[i_case].GridWidth:   # default GridWidth is 0, use hub_height if not set
+                    wind_generator.cases[i_case].GridWidth =  2. * hub_height - 1.e-3
 
                 # Power law exponent of wind shear
-                if dlc_generator.cases[i_case].PLExp < 0:    # use PLExp based on environment options (shear_exp), otherwise use custom DLC PLExp
-                    dlc_generator.cases[i_case].PLExp = PLExp
+                if wind_generator.cases[i_case].PLExp < 0:    # use PLExp based on environment options (shear_exp), otherwise use custom DLC PLExp
+                    wind_generator.cases[i_case].PLExp = PLExp
                 # Length of wind grids
-                dlc_generator.cases[i_case].AnalysisTime = dlc_generator.cases[i_case].total_time
+                wind_generator.cases[i_case].AnalysisTime = wind_generator.cases[i_case].total_time
 
         # Generate wind files
         if fst_vt['Fst']['CompInflow'] == 0:
-            WindFile_name = ['unused'] * dlc_generator.n_cases
+            WindFile_name = ['unused'] * wind_generator.n_cases
         elif MPI and not self.options['opt_options']['driver']['design_of_experiments']['flag']:
             # mpi comm management
             comm = MPI.COMM_WORLD
@@ -2075,7 +2076,7 @@ class FASTLoadCases(ExplicitComponent):
             sub_ranks = self.mpi_comm_map_down[rank]
             size = len(sub_ranks)
 
-            N_cases = dlc_generator.n_cases # total number of cases
+            N_cases = wind_generator.n_cases # total number of cases
             N_loops = int(np.ceil(float(N_cases)/float(size)))  # number of times function calls need to "loop"
             # iterate loops
             for i in range(N_loops):
@@ -2083,7 +2084,7 @@ class FASTLoadCases(ExplicitComponent):
                 idx_e = min((i+1)*size, N_cases)
 
                 for idx, i_case in enumerate(np.arange(idx_s,idx_e)):
-                    data = [partial(generate_wind_files, dlc_generator, self.FAST_namingOut, self.wind_directory, rotorD, hub_height, self.turbsim_exe), i_case]
+                    data = [partial(generate_wind_files, wind_generator, self.FAST_namingOut, self.wind_directory, rotorD, hub_height, self.turbsim_exe), i_case]
                     rank_j = sub_ranks[idx]
                     comm.send(data, dest=rank_j, tag=0)
 
@@ -2091,9 +2092,9 @@ class FASTLoadCases(ExplicitComponent):
                     rank_j = sub_ranks[idx]
                     WindFile_type[i_case] , WindFile_name[i_case] = comm.recv(source=rank_j, tag=1)
         else:
-            for i_case in range(dlc_generator.n_cases):
+            for i_case in range(wind_generator.n_cases):
                 WindFile_type[i_case] , WindFile_name[i_case] = generate_wind_files(
-                    dlc_generator, self.FAST_namingOut, self.wind_directory, rotorD, hub_height, self.turbsim_exe, i_case)
+                    wind_generator, self.FAST_namingOut, self.wind_directory, rotorD, hub_height, self.turbsim_exe, i_case)
 
 
         # Apply olaf settings, should be similar to above?
@@ -2134,6 +2135,10 @@ class FASTLoadCases(ExplicitComponent):
         # Add case name and dlc label to front for readability
         case_df.insert(0,'DLC',dlc_label)
         case_df.insert(0,'case_name',case_name)
+        case_df.insert(0, 'global_case_id', np.arange(dlc_generator.n_cases))
+        case_df['environment_index'] = [getattr(case, 'environment_index', -1) for case in dlc_generator.cases]
+        case_df['probability'] = [case.probability for case in dlc_generator.cases]
+        case_df['wave_seed'] = [getattr(case, 'wave_seed', case.wave_seed1) for case in dlc_generator.cases]
         text_table = case_df.to_string(index=False)
 
         # Write the text table to a yaml, text file
@@ -2391,7 +2396,7 @@ class FASTLoadCases(ExplicitComponent):
                 "OpenFAST mooring fatigue Custom cases failed and will be excluded without "
                 "renormalizing probabilities: %s.", failed_fatigue
             )
-            fatigue_ids = tuple(case_id for case_id in fatigue_ids if case_id not in failed_ids)
+        fatigue_ids = tuple(case_id for case_id in fatigue_ids if case_id in row_map and case_id not in failed_ids)
         if not fatigue_ids:
             fail_value = float(
                 self.options['modeling_options']['General']['openfast_configuration']['fail_value']
@@ -2465,7 +2470,8 @@ class FASTLoadCases(ExplicitComponent):
         if bool(self.fst_vt['Fst']['CompAero']):
             outputs, discrete_outputs = self.calculate_AEP(summary_stats, case_list, dlc_generator, discrete_inputs, outputs, discrete_outputs)
 
-        outputs, discrete_outputs = self.get_weighted_DELs(dlc_generator, DELs, damage, discrete_inputs, outputs, discrete_outputs)
+        failed_names = set(summary_stats.index[summary_stats['openfast_failed']['mean'] > 0])
+        outputs, discrete_outputs = self.get_weighted_DELs(dlc_generator, DELs.drop(index=list(failed_names), errors='ignore'), damage.drop(index=list(failed_names), errors='ignore'), discrete_inputs, outputs, discrete_outputs)
 
         if modopt['flags']['mooring']:
             outputs = self._get_mooring_loading(summary_stats, chan_time, dlc_generator, inputs, outputs)
@@ -2844,19 +2850,23 @@ class FASTLoadCases(ExplicitComponent):
             if dlc_generator.cases[k].label in ['1.2', '6.4', '7.2', 'Custom']:
                 ifat.append( k )
 
-        # If fatigue DLCs are present, then limit analysis to those only
-        if len(ifat) > 0:
-            if any(dlc_generator.cases[k].label == 'Custom' for k in ifat):
-                ifat = [k for k in ifat if dlc_generator.cases[k].label == 'Custom']
-            U = U[ifat]
-            DELs = DELs.iloc[ifat]
-            damage = damage.iloc[ifat]
+        # Join each table separately to exact registered identities; missing cases retain no weight.
+        if any(dlc_generator.cases[k].label == 'Custom' for k in ifat): ifat = [k for k in ifat if dlc_generator.cases[k].label == 'Custom']
+        custom_fatigue = bool(ifat) and all(dlc_generator.cases[k].label == 'Custom' for k in ifat)
+        del_rows = self._fast_result_row_map(DELs, 'DEL table')
+        damage_rows = self._fast_result_row_map(damage, 'damage table')
+        if set(del_rows) != set(damage_rows): raise RuntimeError('OpenFAST DEL and damage tables contain different case identities')
+        selected = ifat if ifat else list(range(dlc_generator.n_cases))
+        selected = [k for k in selected if k in del_rows]
+        U = U[selected]
+        DELs = DELs.iloc[[del_rows[k] for k in selected]]
+        damage = damage.iloc[[damage_rows[k] for k in selected]]
+        if ifat: ifat = selected
 
-        if len(ifat) > 0 and all(dlc_generator.cases[k].label == 'Custom' for k in ifat):
+        if custom_fatigue:
             case_prob = np.array([dlc_generator.cases[k].probability for k in ifat])
             prob_sum = np.sum(case_prob)
-            if len(case_prob) == 0 or prob_sum <= 0.0:
-                raise Exception('Custom DLC case probabilities must be defined with a positive sum before fatigue weighting')
+            if np.any(~np.isfinite(case_prob)) or np.any(case_prob < 0): raise ValueError('Custom DLC case probabilities must be finite and non-negative')
             if abs(prob_sum - 1.0) > 1.e-3:
                 logger.warning(f'WARNING: Custom DLC case probabilities sum to {prob_sum:.6f}, not 1.0. Fatigue DEL/damage weighting will use the provided partial probability mass.')
             # Preserve joint-state weighting from the Custom lookup table at case level.

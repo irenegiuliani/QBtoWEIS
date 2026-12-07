@@ -3050,10 +3050,10 @@ properties:
                     CurrDIDir:
                         type: number
                         default: 0.0
-                        minimum: 0.0
-                        maximum: 6.283185307179586
-                        unit: rad
-                        description: Depth-independent current heading direction (radians) [used only when CurrMod=1]
+                        exclusiveMinimum: -180.0
+                        maximum: 180.0
+                        unit: deg
+                        description: Depth-independent current heading direction (degrees), counter-clockwise from +X toward +Y [used only when CurrMod=1]
                     MCFD:
                         type: number
                         default: 0

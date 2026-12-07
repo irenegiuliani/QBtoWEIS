@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 import struct as st
 import yaml
+import json
 
 
 max_retries = 5 # Number of retries for creating an instance in case license is not validaded by the server
@@ -73,11 +74,18 @@ def qblade_sil(QBlade_dll, QBLADE_runDirectory, sim, channels, store_qprs, out_f
     QBLIB.unload()
 
 
-def run_qblade_sil(QBlade_dll, QBLADE_runDirectory, channels, number_of_workers, store_qprs, out_file_format, qb_inumber, cl_devices, cl_group_size):
+def run_qblade_sil(QBlade_dll, QBLADE_runDirectory, channels, number_of_workers, store_qprs, out_file_format, qb_inumber, cl_devices, cl_group_size, case_names=None):
     
     clear_and_delete_temp(QBlade_dll)  # delete TEMP folder within QBlade directory to prevent unnecessary data clogging
 
-    simulations = sorted([os.path.join(QBLADE_runDirectory, f) for f in os.listdir(QBLADE_runDirectory) if f.endswith('.sim')])
+    simulations = [os.path.join(QBLADE_runDirectory, name + '.sim') for name in case_names] if case_names is not None else sorted([os.path.join(QBLADE_runDirectory, f) for f in os.listdir(QBLADE_runDirectory) if f.endswith('.sim')])
+    if len(simulations) != len(set(simulations)) or any(not os.path.isfile(sim) for sim in simulations): raise ValueError('QBlade simulation names must identify unique existing .sim files')
+    status_file = os.path.join(QBLADE_runDirectory, 'qblade_run_failure_log.yaml')
+    failures = {}
+    if os.path.isfile(status_file):
+        with open(status_file) as stream: failures = yaml.safe_load(stream) or {}
+    failures[f'iteration_{qb_inumber:03d}'] = {'failed_simulations': []}
+    with open(status_file, 'w') as stream: yaml.safe_dump(failures, stream)
 
     num_cl_devices = len(cl_devices)
 
@@ -392,4 +400,4 @@ if __name__ == "__main__":
     # convert string back to array:
     cl_devices = np.array(sys.argv[8][1:-1].split(','), dtype=int)
 
-    run_qblade_sil(QBlade_dll, QBLADE_runDirectory, channels, number_of_workers, store_qprs, out_file_format, qb_inumber, cl_devices, cl_group_size)
+    run_qblade_sil(QBlade_dll, QBLADE_runDirectory, channels, number_of_workers, store_qprs, out_file_format, qb_inumber, cl_devices, cl_group_size, json.loads(sys.argv[10]) if len(sys.argv) > 10 else None)

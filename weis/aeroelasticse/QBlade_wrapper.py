@@ -15,6 +15,7 @@ and may not be used without authorization.
 
 import os
 import subprocess
+import json
 
 from pCrunch.io import OpenFASTOutput, OpenFASTBinary, OpenFASTAscii
 from pCrunch import LoadsAnalysis, FatigueParams
@@ -252,6 +253,7 @@ class QBladeWrapper:
             str(self.qb_inumber),
             str(self.cl_devices),
             str(self.cl_group_size),
+            json.dumps(self.case_names),
             ]
         
         cmd = ['python', script_path] + sim_params

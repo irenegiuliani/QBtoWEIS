@@ -4,6 +4,8 @@ from openfast_io.turbsim_util import TurbsimReader, TurbsimWriter
 from weis.aeroelasticse.FAST_wrapper import Turbsim_wrapper, IEC_CoherentGusts
 import numpy as np
 import os
+import hashlib
+import json
 
 '''
 import sys
@@ -520,12 +522,24 @@ def generate_wind_files(dlc_generator, FAST_namingOut, wind_directory, rotorD, h
         turbsim_input_file_name = FAST_namingOut + '_' + dlc_generator.cases[i_case].IEC_WindType + (
                                 '_U%1.6f'%dlc_generator.cases[i_case].URef +
                                 '_Seed%1.1f'%dlc_generator.cases[i_case].RandSeed1) + '.inp'
+        if dlc_generator.cases[i_case].label == 'Custom':
+            case = dlc_generator.cases[i_case]
+            fields = set(dlc_generator.dlc_schema['turbulent_wind']['properties']) | {'URef', 'RandSeed1', 'IEC_WindType', 'AnalysisTime'}
+            payload = {key: getattr(case, key) for key in fields}
+            for key in ['UserFile', 'ProfileFile']:
+                path = str(payload.get(key, '')).strip('\"\'')
+                if not os.path.isabs(path) and os.path.isfile(os.path.join(wind_directory, path)): path = os.path.join(wind_directory, path)
+                if os.path.isfile(path):
+                    with open(path, 'rb') as stream: payload[key + '_sha256'] = hashlib.sha256(stream.read()).hexdigest()
+            signature = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:20]
+            # Stable case index also prevents simultaneous MPI workers writing the same field.
+            turbsim_input_file_name = turbsim_input_file_name[:-4] + f'_Case{i_case}_' + signature + '.inp'
         wind_file_path_InflowWind = os.path.join("wind", turbsim_input_file_name[:-4] + '.bts')
         turbsim_input_file_path = os.path.join(wind_directory, turbsim_input_file_name)
-        wind_file_name = turbsim_input_file_path[:-3] + '.bts'
+        wind_file_name = os.path.splitext(turbsim_input_file_path)[0] + '.bts'
 
         runTS = True
-        if os.path.exists(wind_file_name) and os.path.exists(turbsim_input_file_path):
+        if os.path.isfile(wind_file_name) and os.path.getsize(wind_file_name) > 0 and os.path.isfile(turbsim_input_file_path):
             runTS = False
             ts_reader = TurbsimReader()
             ts_reader.read_input_file(turbsim_input_file_path)
@@ -541,6 +555,8 @@ def generate_wind_files(dlc_generator, FAST_namingOut, wind_directory, rotorD, h
 
         if generate_for_qblade:
             if runTS:
+                # The QBlade TurbSim launcher skips existing .bts files: invalidate stale fields.
+                if os.path.isfile(wind_file_name): os.remove(wind_file_name)
                 ts_writer = TurbsimWriter(dlc_generator.cases[i_case])
                 ts_writer.execute(turbsim_input_file_path)
 

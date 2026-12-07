@@ -116,8 +116,10 @@ def CaseGen_General(case_inputs, dir_matrix='', namebase='', save_matrix=True, f
     change_group = [case_inputs[var]['group'] for var in change_vars]
 
     # find number of groups and length of groups
-    group_set = list(set(change_group))
+    group_set = sorted(set(change_group))
     group_len = [len(change_vals[change_group.index(i)]) for i in group_set]
+    for group, length in zip(group_set, group_len):
+        if any(len(values) != length for values, value_group in zip(change_vals, change_group) if value_group == group): raise ValueError(f'CaseGen_General group {group} contains arrays of unequal length')
 
     # case matrix, as indices
     group_idx = [range(n) for n in group_len]

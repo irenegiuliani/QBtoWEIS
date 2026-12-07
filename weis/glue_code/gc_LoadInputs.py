@@ -302,7 +302,7 @@ class WindTurbineOntologyPythonWEIS(WindTurbineOntologyPython):
         wt_class = self.wt_init.get('assembly', {}).get('turbulence_class', 'B')
         metocean = self.modeling_options['DLC_driver']['metocean_conditions']
         dlc_driver_options = self.modeling_options['DLC_driver']
-        dlc_generator = DLCGenerator(cut_in, cut_out, wind_speed_class=ws_class, wind_turbulence_class=wt_class, dlc_driver_options=dlc_driver_options, metocean=metocean)
+        dlc_generator = DLCGenerator(cut_in, cut_out, wind_speed_class=ws_class, wind_turbulence_class=wt_class, fix_wind_seeds=dlc_driver_options['fix_wind_seeds'], fix_wave_seeds=dlc_driver_options['fix_wave_seeds'], dlc_driver_options=dlc_driver_options, metocean=metocean)
         # Generate cases from user inputs
         for i_DLC in range(len(DLCs)):
             DLCopt = DLCs[i_DLC]

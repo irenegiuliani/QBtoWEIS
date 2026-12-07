@@ -6,6 +6,9 @@ Design load cases (DLCs) specify the conditions that a turbine must operate in s
 These load cases are defined in IEC standards.
 We supplement the standards with information from the DTU design load basis (cite).
 
+For correlated Custom rows, solver mappings, probability integrity, regression
+results and a YAML example, see :doc:`custom_dlc_workflow`.
+
 --------------------------
 How to Set Up DLCs in WEIS
 --------------------------
