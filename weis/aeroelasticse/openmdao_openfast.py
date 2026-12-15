@@ -543,7 +543,8 @@ class FASTLoadCases(ExplicitComponent):
             self.add_output('monopile_maxMy_Mz', val=np.zeros(monlen_full), units='kN*m', desc='distributed moment around tower-aligned x-axis corresponding to max_M1N1MKye')
 
         # Floating outputs
-        self.add_output('Max_PtfmPitch', val=0.0, desc='Maximum platform pitch angle over a set of OpenFAST simulations')
+        self.add_output('Max_PtfmPitch', val=0.0, desc='Maximum absolute platform pitch angle over a set of OpenFAST simulations')
+        self.add_output('Max_PtfmRoll', val=0.0, desc='Maximum absolute platform roll angle over a set of OpenFAST simulations')
         self.add_output('Std_PtfmPitch', val=0.0, units='deg', desc='standard deviation of platform pitch angle')
         self.add_output('Max_Offset', val=0.0, units='m', desc='Maximum distance in surge/sway direction')
 
@@ -3022,7 +3023,8 @@ class FASTLoadCases(ExplicitComponent):
             # TODO: weight based on WS distribution, or something else
             outputs['Std_PtfmPitch'] = np.mean(sum_stats['PtfmPitch']['std'])
 
-        outputs['Max_PtfmPitch']  = np.max(sum_stats['PtfmPitch']['max'])
+        outputs['Max_PtfmPitch'] = max(np.max(sum_stats['PtfmPitch']['max']), -np.min(sum_stats['PtfmPitch']['min']))
+        outputs['Max_PtfmRoll'] = max(np.max(sum_stats['PtfmRoll']['max']), -np.min(sum_stats['PtfmRoll']['min']))
 
         # Max platform offset        
         outputs['Max_Offset'] = sum_stats['PtfmOffset']['max'].max()

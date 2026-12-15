@@ -375,6 +375,13 @@ class PoseOptimizationWEIS(PoseOptimization):
             wt_opt.model.add_constraint(f'{self.floating_solve_component}.Max_PtfmPitch',
                 upper = control_constraints['Max_PtfmPitch']['max'])
         
+        # Maximum absolute platform roll (available from the aeroelastic solvers)
+        if control_constraints['Max_PtfmRoll']['flag']:
+            if not (self.modeling['OpenFAST']['flag'] or self.modeling['QBlade']['flag']):
+                raise Exception('Please turn on OpenFAST or QBlade for the Max_PtfmRoll constraint.')
+            wt_opt.model.add_constraint(f'{self.floating_solve_component}.Max_PtfmRoll',
+                upper = control_constraints['Max_PtfmRoll']['max'])
+
         # Platform pitch motion
         if control_constraints['Std_PtfmPitch']['flag']:
             if not any(self.level_flags):

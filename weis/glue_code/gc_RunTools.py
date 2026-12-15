@@ -52,6 +52,7 @@ class Outputs_2_Screen(om.ExplicitComponent):
         self.add_input('te_flap_end'   ,val=np.zeros(n_te_flaps))
         self.add_input('rotor_overspeed',val=0.0)
         self.add_input('Max_PtfmPitch',val=0.0)
+        self.add_input('Max_PtfmRoll', val=0.0)
         if modeling_options['OL2CL']['flag']:
             self.add_input('OL2CL_pitch',   val=0.0, units = 'deg')
 
@@ -108,6 +109,8 @@ class Outputs_2_Screen(om.ExplicitComponent):
                 print('rotor_overspeed: {:<8.10f} %'.format(inputs['rotor_overspeed'][0]*100))
             if self.options['opt_options']['constraints']['control']['Max_PtfmPitch']['flag']:
                 print('Max_PtfmPitch: {:<8.10f} deg.'.format(inputs['Max_PtfmPitch'][0]))
+            if self.options['opt_options']['constraints']['control']['Max_PtfmRoll']['flag']:
+                print('Max_PtfmRoll: {:<8.10f} deg.'.format(inputs['Max_PtfmRoll'][0]))
             if self.options['opt_options']['constraints']['control']['Std_PtfmPitch']['flag']:
                 print('Std_PtfmPitch: {:<8.10f} deg.'.format(inputs['Std_PtfmPitch'][0]))
         
