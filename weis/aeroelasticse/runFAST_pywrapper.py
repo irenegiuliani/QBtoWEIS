@@ -26,6 +26,7 @@ import numpy as np
 _MPI_LAUNCH_REQUEST_TAG = 20
 _MPI_LAUNCH_PERMISSION_TAG = 21
 _MPI_LAUNCH_COMPLETE_TAG = 22
+_MPI_LAUNCH_STARTED_TAG = 23
 
 # Realpath will resolve symlinks when OpenFAST is available on PATH.
 _openfast_on_path = shutil.which('openfast')
@@ -151,10 +152,11 @@ class runFAST_pywrapper(object):
         self.fail_value         = 9999
         self.write_stdout       = False
         self.multiple_loading_files = ''
-        self.NBURST             = 0
-        self.STAGGER            = 0.0
-        self.MAXW               = 0
-        self.MINAVAIL_GB        = 0.0
+        self.PEAK_GB            = 0.0
+        self.T_INIT             = 0.0
+        self.MARGIN_GB          = 0.0
+        self.POLL               = 1.0
+        self.MAXW              = 0
         self._mpi_launch_parent_rank = None
         
         self.overwrite_outfiles = True   # True: existing output files will be overwritten, False: if output file with the same name already exists, OpenFAST WILL NOT RUN; This is primarily included for code debugging with OpenFAST in the loop or for specific Optimization Workflows where OpenFAST is to be run periodically instead of for every objective function anaylsis
@@ -177,16 +179,50 @@ class runFAST_pywrapper(object):
                 #extreme_channels=channel_extremes_default,
             )
 
-    @staticmethod
-    def _available_memory_gb():
-        try:
-            with open('/proc/meminfo', encoding='utf-8') as meminfo:
-                for line in meminfo:
-                    if line.startswith('MemAvailable:'):
-                        return float(line.split()[1]) / (1024.0 ** 2)
-        except OSError:
-            pass
-        return None
+    def _node_memory_snapshot(self):
+        """Read node memory and process RSS without spawning monitoring processes.
+
+        Include all readable processes; the MPI parent selects OpenFAST PIDs and
+        library workers. MemAvailable also accounts for non-OpenFAST memory use.
+        """
+        memory = {}
+        with open('/proc/meminfo', encoding='utf-8') as stream:
+            for line in stream:
+                key, value = line.split(':', 1)
+                if key in ('MemTotal', 'MemAvailable'):
+                    memory[key] = float(value.split()[0]) / 1024.0 ** 2
+        with open('/proc/uptime', encoding='utf-8') as stream:
+            uptime = float(stream.read().split()[0])
+        ticks = os.sysconf('SC_CLK_TCK')
+        page_gb = os.sysconf('SC_PAGE_SIZE') / 1024.0 ** 3
+        processes = {}
+        executable = os.path.realpath(shutil.which(self.FAST_exe) or self.FAST_exe) if self.FAST_exe else ''
+        for pid in os.listdir('/proc'):
+            if not pid.isdigit():
+                continue
+            try:
+                with open('/proc/' + pid + '/stat', encoding='utf-8') as stream:
+                    fields = stream.read().rsplit(')', 1)[1].split()
+                try:
+                    exe = os.readlink('/proc/' + pid + '/exe')
+                except OSError:
+                    exe = ''
+                processes[int(pid)] = {
+                    'rss': int(fields[21]) * page_gb,
+                    'age': uptime - float(fields[19]) / ticks,
+                    'openfast': bool(exe) and (exe == executable or os.path.basename(exe).lower() in ('openfast', 'openfast.exe')),
+                }
+            except (OSError, ValueError, IndexError):
+                continue  # A process may exit while /proc is being read.
+        return {'total_gb': memory['MemTotal'], 'available_gb': memory['MemAvailable'],
+                'processes': processes}
+
+    def _notify_mpi_launch_started(self, pid):
+        if self._mpi_launch_parent_rank is not None:
+            from openmdao.utils.mpi import MPI
+            MPI.COMM_WORLD.send(
+                {'case_name': self.FAST_namingOut, 'pid': pid},
+                dest=self._mpi_launch_parent_rank, tag=_MPI_LAUNCH_STARTED_TAG)
 
     def _wait_for_mpi_launch_permission(self):
         if self._mpi_launch_parent_rank is None:
@@ -201,14 +237,14 @@ class runFAST_pywrapper(object):
             'case_name': self.FAST_namingOut,
             'node': node,
             'local_rank': local_rank,
-            'available_gb': self._available_memory_gb(),
+            'snapshot': None,
         }
         last_report = 0.0
 
         while True:
             now = time.monotonic()
-            if now - last_report >= 5.0:
-                request['available_gb'] = self._available_memory_gb()
+            if now - last_report >= self.POLL:
+                request['snapshot'] = self._node_memory_snapshot() if self.PEAK_GB > 0 else None
                 comm.send(request, dest=self._mpi_launch_parent_rank, tag=_MPI_LAUNCH_REQUEST_TAG)
                 last_report = now
 
@@ -220,7 +256,7 @@ class runFAST_pywrapper(object):
                         f"node={node}, mode={permission['mode']}"
                     )
                     return
-            time.sleep(0.1)
+            time.sleep(min(0.1, self.POLL))
 
     def _notify_mpi_launch_complete(self):
         if self._mpi_launch_parent_rank is None:
@@ -371,6 +407,7 @@ class runFAST_pywrapper(object):
             openfastlib = FastLibAPI(self.FAST_lib, os.path.abspath(os.path.basename(writer.FAST_InputFileOut)))
             self._wait_for_mpi_launch_permission()
             try:
+                self._notify_mpi_launch_started(os.getpid())
                 openfastlib.fast_run()
             finally:
                 self._notify_mpi_launch_complete()
@@ -404,6 +441,7 @@ class runFAST_pywrapper(object):
             wrapper.allow_fails = self.allow_fails
             wrapper.fail_value  = self.fail_value
             wrapper.write_stdout = self.write_stdout
+            wrapper.on_started = self._notify_mpi_launch_started
 
             FAST_Output     = os.path.join(wrapper.FAST_directory, wrapper.FAST_InputFile[:-3]+'outb')
             FAST_Output_txt = os.path.join(wrapper.FAST_directory, wrapper.FAST_InputFile[:-3]+'out')
@@ -513,10 +551,11 @@ class runFAST_pywrapper_batch(object):
         self.write_stdout       = False
         self.multiple_loading_files = ''
         self.nFD                = 1
-        self.NBURST             = 0
-        self.STAGGER            = 0.0
-        self.MAXW               = 0
-        self.MINAVAIL_GB        = 0.0
+        self.PEAK_GB            = 0.0
+        self.T_INIT             = 0.0
+        self.MARGIN_GB          = 0.0
+        self.POLL               = 1.0
+        self.MAXW              = 0
         
         self.post               = None
 
@@ -552,10 +591,8 @@ class runFAST_pywrapper_batch(object):
             case_data['allow_fails']        = self.allow_fails
             case_data['fail_value']         = self.fail_value
             case_data['write_stdout']       = self.write_stdout
-            case_data['NBURST']             = self.NBURST
-            case_data['STAGGER']            = self.STAGGER
-            case_data['MAXW']               = self.MAXW
-            case_data['MINAVAIL_GB']        = self.MINAVAIL_GB
+            for key in ('PEAK_GB', 'T_INIT', 'MARGIN_GB', 'POLL', 'MAXW'):
+                case_data[key] = getattr(self, key)
             case_data['multiple_loading_files'] = self.multiple_loading_files
             case_data['keep_time']          = self.keep_time
             case_data['goodman']            = self.goodman
@@ -627,6 +664,26 @@ class runFAST_pywrapper_batch(object):
 
         return summary_stats, extreme_table, DELs, Damage, ct
 
+    def _memory_allows_launch(self, snapshot, active, now):
+        processes = snapshot['processes']
+        tracked = {run['pid']: run for run in active.values()}
+        # Wait for a fresh observation of every newly started process.
+        if any(pid not in processes for pid in tracked):
+            return False
+        selected = {pid: proc for pid, proc in processes.items()
+                    if proc['openfast'] or pid in tracked}
+        if self.MAXW > 0 and len(selected) >= self.MAXW:
+            return False
+        committed = snapshot['total_gb'] - snapshot['available_gb']
+        for pid, proc in selected.items():
+            age = now - tracked[pid]['start'] if pid in tracked else proc['age']
+            if age < self.T_INIT:
+                committed += max(0.0, self.PEAK_GB - proc['rss'])
+        if (committed + self.PEAK_GB > snapshot['total_gb'] - self.MARGIN_GB
+                or snapshot['available_gb'] < self.PEAK_GB):
+            return False
+        return True
+
     def run_mpi(self, mpi_comm_map_down):
 
         # Run in parallel with mpi
@@ -650,14 +707,17 @@ class runFAST_pywrapper_batch(object):
         case_data_all = self.create_case_data()
 
         launch_control_requested = any(
-            value > 0 for value in (self.NBURST, self.STAGGER, self.MAXW, self.MINAVAIL_GB)
+            value > 0 for value in (self.PEAK_GB, self.MAXW)
         )
         launch_control = self.nFD == 1 and launch_control_requested
         if launch_control_requested and self.nFD != 1:
             print(f"OpenFAST launch control disabled because nFD={self.nFD}; existing MPI scheduling is unchanged.")
         node_state = {}
         active_ranks = {}
-        warned_memory_nodes = set()
+        if launch_control and self.POLL <= 0:
+            raise ValueError('OpenFAST POLL must be greater than zero.')
+        if launch_control and self.PEAK_GB > 0 and platform.system() != 'Linux':
+            raise ValueError('Dynamic OpenFAST memory control requires Linux /proc.')
 
         output = []
         for i in range(N_loops):
@@ -706,7 +766,9 @@ class runFAST_pywrapper_batch(object):
                     completed = comm.recv(source=source, tag=_MPI_LAUNCH_COMPLETE_TAG)
                     if source in active_ranks and completed['case_name'] == expected_cases[source]:
                         node = active_ranks.pop(source)
-                        node_state[node]['active'] -= 1
+                        node_state[node]['active'].pop(source, None)
+                        if node_state[node]['pending'] == source:
+                            node_state[node]['pending'] = None
                     progressed = True
 
                 status = MPI.Status()
@@ -719,36 +781,47 @@ class runFAST_pywrapper_batch(object):
                         waiting.pop(source, None)
                         node = active_ranks.pop(source, None)
                         if node is not None:
-                            node_state[node]['active'] -= 1
+                            node_state[node]['active'].pop(source, None)
+                            if node_state[node]['pending'] == source:
+                                node_state[node]['pending'] = None
+                    progressed = True
+
+                status = MPI.Status()
+                while comm.Iprobe(source=MPI.ANY_SOURCE, tag=_MPI_LAUNCH_STARTED_TAG, status=status):
+                    source = status.Get_source()
+                    started = comm.recv(source=source, tag=_MPI_LAUNCH_STARTED_TAG)
+                    if source in active_ranks and started['case_name'] == expected_cases[source]:
+                        state = node_state[active_ranks[source]]
+                        # Popen has returned an actual child PID (or the library worker).
+                        state['active'][source] = {'pid': started['pid'], 'start': time.monotonic()}
+                        if state['pending'] == source:
+                            state['pending'] = None
                     progressed = True
 
                 now = time.monotonic()
                 for source, request in list(waiting.items()):
-                    node = request['node']
-                    state = node_state.setdefault(node, {'started': 0, 'active': 0, 'last_start': 0.0})
-                    burst = state['started'] < self.NBURST
-                    available_gb = request['available_gb']
-                    if available_gb is None and self.MINAVAIL_GB > 0.0 and node not in warned_memory_nodes:
-                        print(f"OpenFAST launch control: MemAvailable unavailable on node {node}; memory check disabled.")
-                        warned_memory_nodes.add(node)
-
-                    maxw_ok = self.MAXW <= 0 or state['active'] < self.MAXW
-                    memory_ok = self.MINAVAIL_GB <= 0.0 or available_gb is None or available_gb >= self.MINAVAIL_GB
-                    stagger_ok = self.STAGGER <= 0.0 or now - state['last_start'] >= self.STAGGER
-                    if not burst and not (maxw_ok and memory_ok and stagger_ok):
+                    if source not in waiting:
                         continue
-
-                    mode = 'burst' if burst else 'controlled'
+                    node = request['node']
+                    state = node_state.setdefault(node, {'active': {}, 'pending': None, 'last_check': 0.0})
+                    if state['pending'] is not None or now - state['last_check'] < self.POLL:
+                        continue
+                    state['last_check'] = now
+                    if self.MAXW > 0 and len(state['active']) >= self.MAXW:
+                        continue
+                    if self.PEAK_GB > 0:
+                        if not self._memory_allows_launch(request['snapshot'], state['active'], now):
+                            continue
                     comm.send(
-                        {'case_name': request['case_name'], 'mode': mode},
-                        dest=source,
-                        tag=_MPI_LAUNCH_PERMISSION_TAG,
-                    )
-                    state['started'] += 1
-                    state['active'] += 1
-                    state['last_start'] = now
+                        {'case_name': request['case_name'], 'mode': 'dynamic'},
+                        dest=source, tag=_MPI_LAUNCH_PERMISSION_TAG)
+                    state['active'][source] = {'pid': None, 'start': now}
+                    state['pending'] = source
                     active_ranks[source] = node
-                    del waiting[source]
+                    # Require new node measurements before authorizing another case.
+                    for waiting_source in list(waiting):
+                        if waiting[waiting_source]['node'] == node:
+                            del waiting[waiting_source]
                     progressed = True
 
                 if not progressed:
@@ -782,7 +855,7 @@ def evaluate(indict):
                   'FAST_InputFile', 'FAST_directory', 'read_yaml', 'FAST_yamlfile_in', 'fst_vt',
                   'write_yaml', 'FAST_yamlfile_out', 'channels', 'overwrite_outfiles', 'keep_time',
                   'goodman','magnitude_channels','fatigue_channels','post','use_exe','allow_fails','fail_value', 'write_stdout',
-                  'multiple_loading_files', 'NBURST', 'STAGGER', 'MAXW', 'MINAVAIL_GB',
+                  'multiple_loading_files', 'PEAK_GB', 'T_INIT', 'MARGIN_GB', 'POLL', 'MAXW',
                   '_mpi_launch_parent_rank']
     
     fast = runFAST_pywrapper()

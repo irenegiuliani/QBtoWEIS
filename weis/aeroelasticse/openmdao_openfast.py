@@ -2191,10 +2191,8 @@ class FASTLoadCases(ExplicitComponent):
         fastBatch.fail_value        = modopt['General']['openfast_configuration']['fail_value']
         fastBatch.write_stdout      = modopt['General']['openfast_configuration']['write_stdout']
         fastBatch.nFD               = modopt['General']['openfast_configuration']['nFD']
-        fastBatch.NBURST            = modopt['General']['openfast_configuration']['NBURST']
-        fastBatch.STAGGER           = modopt['General']['openfast_configuration']['STAGGER']
-        fastBatch.MAXW              = modopt['General']['openfast_configuration']['MAXW']
-        fastBatch.MINAVAIL_GB       = modopt['General']['openfast_configuration']['MINAVAIL_GB']
+        for key in ('PEAK_GB', 'T_INIT', 'MARGIN_GB', 'POLL', 'MAXW'):
+            setattr(fastBatch, key, modopt['General']['openfast_configuration'][key])
         fastBatch.multiple_loading_files = modopt['OpenFAST']['MULTIPLELOADINGFILES']
         if self.FAST_exe_user is not None:
             fastBatch.FAST_exe      = self.FAST_exe_user

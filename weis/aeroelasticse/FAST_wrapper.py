@@ -12,6 +12,7 @@ class FAST_wrapper(object):
         self.FAST_InputFile = None   # FAST input file (ext=.fst)
         self.FAST_directory = None   # Path to fst directory files
         self.write_stdout = False
+        self.on_started = None
 
         # Optional population class attributes from key word arguments
         for k, w in kwargs.items():
@@ -21,6 +22,14 @@ class FAST_wrapper(object):
                 pass
 
         super(FAST_wrapper, self).__init__()
+
+    def _run_process(self, command, **kwargs):
+        with subprocess.Popen(command, **kwargs) as process:
+            if self.on_started is not None:
+                self.on_started(process.pid)
+            returncode = process.wait()
+            if returncode:
+                raise subprocess.CalledProcessError(returncode, command)
 
     def execute(self):
 
@@ -45,9 +54,9 @@ class FAST_wrapper(object):
                 if self.write_stdout:
                     print(f'Running {" ".join(exec_str)}')
                     with open(self.input_file.replace('.fst','.stdOut'), "w") as f:
-                        subprocess.run(exec_str,stdout=f, stderr=subprocess.STDOUT, check=True)
+                        self._run_process(exec_str, stdout=f, stderr=subprocess.STDOUT)
                 else:
-                    subprocess.run(exec_str, check=True)
+                    self._run_process(exec_str)
                 failed = False
                 run_idx = 2
             except subprocess.CalledProcessError as e:
