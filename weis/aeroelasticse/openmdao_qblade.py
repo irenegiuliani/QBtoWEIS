@@ -124,6 +124,7 @@ class QBLADELoadCases(ExplicitComponent):
         self._mooring_fatigue_case_ids = ()
         self._mooring_fatigue_uses_custom_cases = False
         self._uls_case_ids = ()
+        self._mooring_fatigue_per_case = None  # (case_ids, probabilities, load_sum_per_case[line, station, case])
 
         configured_dlc_labels = [str(dlc.get("DLC")) for dlc in modopt.get("DLC_driver", {}).get("DLCs", [])]
         if self.tower_fatigue_active:
@@ -527,6 +528,9 @@ class QBLADELoadCases(ExplicitComponent):
                 self.add_output("mooring_fatigue_load_sum", val=np.zeros(fatigue_shape), desc="Annual probability-weighted sum of rainflow tension ranges raised to tn_m; frozen load-side fatigue quantity.")
                 self.add_output("mooring_fatigue_damage", val=np.zeros(fatigue_shape), desc="Lifetime Miner damage for each mooring line and sensor station.")
                 self.add_output("mooring_fatigue_constr", val=np.zeros(fatigue_shape), desc="DFF times lifetime mooring fatigue damage.")
+                self.add_discrete_output("mooring_fatigue_damage_per_case", val=np.zeros(fatigue_shape + (0,)))
+                self.add_discrete_output("mooring_fatigue_case_ids", val=np.zeros(0, dtype=int))
+                self.add_discrete_output("mooring_fatigue_probabilities", val=np.zeros(0))
 
 
             
@@ -567,7 +571,7 @@ class QBLADELoadCases(ExplicitComponent):
             
             # Frozen QBlade load effects, current mooring resistance.
             if (modopt_top["flags"]["mooring"] and not modopt_top["QBlade"]["from_qblade"]):
-                outputs = self._update_mooring_constraints(inputs, outputs)      
+                outputs = self._update_mooring_constraints(inputs, outputs, discrete_outputs)      
                 
             if modopt_top.get("TowerFatigue", {}).get("flag", False):
                 if self._frozen_tower_fatigue_metadata is None:
@@ -2737,7 +2741,7 @@ class QBLADELoadCases(ExplicitComponent):
                             failed_sim_ids, discrete_inputs['turbine_class'],
                         )
 
-                    outputs = self._update_mooring_constraints(inputs, outputs)
+                    outputs = self._update_mooring_constraints(inputs, outputs, discrete_outputs)
 
                 except Exception as e:
                     logger.error(f"[MOORING LOADING] Error in mooring post-processing: {e}", exc_info=True)
@@ -3290,6 +3294,7 @@ class QBLADELoadCases(ExplicitComponent):
         histories = []
         probabilities = []
         times = []
+        used_case_ids = []
 
         for case_id, probability in zip(fatigue_case_ids, fatigue_weights):
             if case_id not in case_to_row:
@@ -3309,12 +3314,23 @@ class QBLADELoadCases(ExplicitComponent):
             histories.append(case_tensions)
             probabilities.append(float(probability))
             times.append(time)
+            used_case_ids.append(case_id)
 
         outputs["mooring_fatigue_load_sum"] = fatigue_load_sum(histories, probabilities, times, m) if histories else np.zeros((self.n_mooring_lines, len(self.mooring_fatigue_stations)))
 
+        # Per-case load sums, same function applied to one case at a time (probability applied after,
+        # to avoid the probability-sum warning). Damage per case is computed with the current MBL
+        # in _update_mooring_constraints, so it stays consistent when loads are frozen.
+        self._mooring_fatigue_per_case = (
+            np.asarray(used_case_ids, dtype=int),
+            np.asarray(probabilities, dtype=float),
+            np.stack([p * fatigue_load_sum([h], [1.0], [t], m) for h, p, t in zip(histories, probabilities, times)], axis=-1)
+            if histories else np.zeros((self.n_mooring_lines, len(self.mooring_fatigue_stations), 0)),
+        )
+
         return outputs
 
-    def _update_mooring_constraints(self, inputs, outputs):
+    def _update_mooring_constraints(self, inputs, outputs, discrete_outputs):
         mbl_n = np.asarray(inputs["mooring_MBL"], dtype=float)
 
         if mbl_n.size != self.n_mooring_lines:
@@ -3341,6 +3357,23 @@ class QBLADELoadCases(ExplicitComponent):
         )
         outputs["mooring_fatigue_damage"] = damage
         outputs["mooring_fatigue_constr"] = constraint
+
+        if self._mooring_fatigue_per_case is not None:
+            case_ids, probabilities, load_sum_per_case = self._mooring_fatigue_per_case
+            discrete_outputs["mooring_fatigue_damage_per_case"] = np.stack(
+                [
+                    fatigue_damage(
+                        load_sum_per_case[:, :, i], mbl_n,
+                        self.mooring_fatigue_options.get("tn_k", 316.0),
+                        self.mooring_fatigue_options.get("tn_m", 3.0),
+                        lifetime, 1.0,
+                    )[0]
+                    for i in range(load_sum_per_case.shape[2])
+                ],
+                axis=-1,
+            ) if load_sum_per_case.shape[2] else np.zeros(load_sum_per_case.shape)
+            discrete_outputs["mooring_fatigue_case_ids"] = case_ids
+            discrete_outputs["mooring_fatigue_probabilities"] = probabilities
 
         return outputs
 

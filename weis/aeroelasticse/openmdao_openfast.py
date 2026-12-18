@@ -562,6 +562,9 @@ class FASTLoadCases(ExplicitComponent):
                 self.add_output("mooring_fatigue_load_sum", val=np.zeros(fatigue_shape))
                 self.add_output("mooring_fatigue_damage", val=np.zeros(fatigue_shape))
                 self.add_output("mooring_fatigue_constr", val=np.zeros(fatigue_shape))
+                self.add_discrete_output("mooring_fatigue_damage_per_case", val=np.zeros(fatigue_shape + (0,)))
+                self.add_discrete_output("mooring_fatigue_case_ids", val=np.zeros(0, dtype=int))
+                self.add_discrete_output("mooring_fatigue_probabilities", val=np.zeros(0))
 
         # Fatigue output
         self.add_output('damage_blade_root_sparU', val=0.0, desc="Miner's rule cumulative damage to upper spar cap at blade root")
@@ -2362,7 +2365,7 @@ class FASTLoadCases(ExplicitComponent):
             raise ValueError("OpenFAST mooring fatigue requires at least one positive-probability Custom DLC eligible for fatigue (analysis_type: F or omitted).")
         return uls_ids, fatigue_ids
 
-    def _get_mooring_loading(self, summary_stats, chan_time, dlc_generator, inputs, outputs):
+    def _get_mooring_loading(self, summary_stats, chan_time, dlc_generator, inputs, outputs, discrete_outputs):
         uls_ids, fatigue_ids = self._mooring_case_sets(dlc_generator)
         row_map = self._fast_result_row_map(summary_stats, "OpenFAST summary statistics")
         failed_ids = {
@@ -2407,6 +2410,9 @@ class FASTLoadCases(ExplicitComponent):
             )
             for name in ("mooring_fatigue_load_sum", "mooring_fatigue_damage", "mooring_fatigue_constr"):
                 outputs[name] = np.full_like(outputs[name], fail_value, dtype=float)
+            discrete_outputs["mooring_fatigue_damage_per_case"] = np.zeros(outputs["mooring_fatigue_damage"].shape + (0,))
+            discrete_outputs["mooring_fatigue_case_ids"] = np.zeros(0, dtype=int)
+            discrete_outputs["mooring_fatigue_probabilities"] = np.zeros(0)
             return outputs
         time_series_map = self._fast_timeseries_map(chan_time)
         missing = [case_id for case_id in fatigue_ids if case_id not in time_series_map]
@@ -2452,6 +2458,23 @@ class FASTLoadCases(ExplicitComponent):
         outputs["mooring_fatigue_load_sum"] = load_sum
         outputs["mooring_fatigue_damage"] = damage
         outputs["mooring_fatigue_constr"] = constraint
+
+        # Per-case lifetime damage (no DFF), same functions applied to one case at a time.
+        # Probability 1 avoids the probability-sum warning; the case probability is applied after.
+        damage_per_case = [
+            fatigue_damage(
+                probability * fatigue_load_sum([history], [1.0], [time], self.mooring_fatigue_options.get("tn_m", 3.0)),
+                mbl_n,
+                self.mooring_fatigue_options.get("tn_k", 316.0),
+                self.mooring_fatigue_options.get("tn_m", 3.0),
+                float(np.atleast_1d(inputs["lifetime"])[0]),
+                1.0,
+            )[0]
+            for history, probability, time in zip(histories, probabilities, times)
+        ]
+        discrete_outputs["mooring_fatigue_damage_per_case"] = np.stack(damage_per_case, axis=-1)
+        discrete_outputs["mooring_fatigue_case_ids"] = np.asarray(fatigue_ids, dtype=int)
+        discrete_outputs["mooring_fatigue_probabilities"] = np.asarray(probabilities, dtype=float)
         return outputs
 
     def _prepare_uls_results(self, summary_stats, extreme_table, dlc_generator):
@@ -2488,7 +2511,7 @@ class FASTLoadCases(ExplicitComponent):
         outputs, discrete_outputs = self.get_weighted_DELs(dlc_generator, DELs.drop(index=list(failed_names), errors='ignore'), damage.drop(index=list(failed_names), errors='ignore'), discrete_inputs, outputs, discrete_outputs)
 
         if modopt['flags']['mooring']:
-            outputs = self._get_mooring_loading(summary_stats, chan_time, dlc_generator, inputs, outputs)
+            outputs = self._get_mooring_loading(summary_stats, chan_time, dlc_generator, inputs, outputs, discrete_outputs)
         
         if len(uls_summary_stats) and bool(self.fst_vt['Fst']['CompAero']):
             outputs, discrete_outputs = self.get_control_measures(uls_summary_stats, chan_time, inputs, discrete_inputs, outputs, discrete_outputs)
