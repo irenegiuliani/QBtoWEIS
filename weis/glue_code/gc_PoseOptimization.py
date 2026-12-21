@@ -254,6 +254,17 @@ class PoseOptimizationWEIS(PoseOptimization):
         if self.opt['constraints']['floating'].get('mooring_length_min', {}).get('flag', False):
             wt_opt.model.add_constraint('mooring_length_check.margin', lower=0.0)
 
+        axial_load_constraint = self.opt["constraints"]["floating"].get("moor_axial_load_ratio", {})
+        if axial_load_constraint.get("flag", False):
+            if not (self.modeling["OpenFAST"]["flag"] or self.modeling["QBlade"]["flag"]):
+                raise ValueError("The mooring axial load constraint requires OpenFAST or QBlade.")
+            if not self.modeling["flags"]["mooring"]:
+                raise ValueError("The mooring axial load constraint requires the mooring model.")
+            wt_opt.model.add_constraint(
+                f"{self.floating_solve_component}.moor_axial_load_ratio",
+                upper=axial_load_constraint.get("max", 1.0),
+            )
+
         if self.opt['constraints']['floating'].get('constr_mooring_length_at_max_surge', {}).get('flag', False):
             if not self.modeling['flags']['mooring']:
                 raise Exception('The mooring-length equilibrium constraint requires the mooring model.')

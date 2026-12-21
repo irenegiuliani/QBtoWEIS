@@ -112,7 +112,10 @@ class QBLADELoadCases(ExplicitComponent):
         self.n_mooring_lines = (modopt["mooring"]["n_lines"] if modopt["flags"]["mooring"] else 0)
 
 
-        damage_constraints = self.options["opt_options"].get("constraints", {}).get("damage", {})
+        constraints = self.options["opt_options"].get("constraints", {})
+        floating_constraints = constraints.get("floating", {})
+        self.mooring_uls_safety_factor = floating_constraints.get("moor_axial_load_ratio", {}).get("safety_factor", 2.4)
+        damage_constraints = constraints.get("damage", {})
         self.mooring_fatigue_options = modopt.get("MooringsFatigue", {})
         self.mooring_fatigue_constraint_options = damage_constraints.get("mooring_fatigue", {})
         self.mooring_fatigue_active = bool(self.mooring_fatigue_options.get("flag", False))
@@ -3340,8 +3343,8 @@ class QBLADELoadCases(ExplicitComponent):
             raise ValueError("All mooring MBL values must be finite and positive.")
 
         # Existing ULS constraint: load frozen, current resistance updated.
-        gamma = 2.4
-        outputs["moor_axial_load_ratio"] = (gamma * np.asarray(outputs["Max_MoorLineTension"]) / mbl_n)
+        safety_factor = getattr(self, "mooring_uls_safety_factor", 2.4)
+        outputs["moor_axial_load_ratio"] = safety_factor * np.asarray(outputs["Max_MoorLineTension"]) / mbl_n
 
         if not self.mooring_fatigue_active:
             return outputs

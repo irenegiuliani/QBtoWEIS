@@ -535,6 +535,22 @@ properties:
                 type: object
                 default: {}
                 properties:
+                    moor_axial_load_ratio:
+                        type: object
+                        default: {}
+                        description: Limit the ultimate axial load utilization of each mooring line in OpenFAST or QBlade.
+                        properties:
+                            flag: *flag
+                            max:
+                                type: number
+                                default: 1.0
+                                exclusiveMinimum: 0.0
+                                description: Upper bound on safety_factor times maximum tension divided by MBL.
+                            safety_factor:
+                                type: number
+                                default: 2.4
+                                minimum: 1.0
+                                description: Factor applied to the maximum line tension for the ultimate load check.
                     mooring_length_min:
                         type: object
                         default: {}

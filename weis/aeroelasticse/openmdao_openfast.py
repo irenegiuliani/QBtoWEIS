@@ -75,6 +75,8 @@ class FASTLoadCases(ExplicitComponent):
         self.n_span        = n_span    = rotorse_options['n_span']
         self.n_pc          = n_pc      = rotorse_options['n_pc']
         self.n_mooring_lines = modopt["mooring"]["n_lines"] if modopt["flags"]["mooring"] else 0
+        floating_constraints = self.options["opt_options"].get("constraints", {}).get("floating", {})
+        self.mooring_uls_safety_factor = floating_constraints.get("moor_axial_load_ratio", {}).get("safety_factor", 2.4)
         self.mooring_fatigue_options = modopt.get("MooringsFatigue", {})
         self.mooring_fatigue_constraint_options = (
             self.options["opt_options"].get("constraints", {}).get("damage", {}).get("mooring_fatigue", {})
@@ -2389,7 +2391,8 @@ class FASTLoadCases(ExplicitComponent):
         mbl_n = np.asarray(inputs["mooring_MBL"], dtype=float)
         if mbl_n.size != self.n_mooring_lines or np.any(~np.isfinite(mbl_n)) or np.any(mbl_n <= 0.0):
             raise ValueError("All mooring MBL values must be finite, positive, and match the number of lines.")
-        outputs["moor_axial_load_ratio"] = 2.4 * np.asarray(outputs["Max_MoorLineTension"]) / mbl_n
+        safety_factor = getattr(self, "mooring_uls_safety_factor", 2.4)
+        outputs["moor_axial_load_ratio"] = safety_factor * np.asarray(outputs["Max_MoorLineTension"]) / mbl_n
 
         if not self.mooring_fatigue_active:
             return outputs
