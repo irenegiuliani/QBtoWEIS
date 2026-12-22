@@ -129,7 +129,7 @@ def fatigue_damage(load_sum, mbl_n, tn_k, tn_m, lifetime_years, fatigue_design_f
     tn_k = float(tn_k)
     tn_m = float(tn_m)
     lifetime_years = float(lifetime_years)
-    fatigue_design_factor = float(fatigue_design_factor)
+    fatigue_design_factor = np.asarray(fatigue_design_factor, dtype=float)
     if load_sum.ndim != 2 or mbl_n.size != load_sum.shape[0]:
         raise ValueError("Mooring fatigue load sums and MBL line dimensions do not match.")
     if np.any(~np.isfinite(load_sum)):
@@ -140,8 +140,13 @@ def fatigue_damage(load_sum, mbl_n, tn_k, tn_m, lifetime_years, fatigue_design_f
         raise ValueError("Mooring fatigue tn_k and tn_m must be finite and positive.")
     if not np.isfinite(lifetime_years) or lifetime_years <= 0.0:
         raise ValueError("Mooring fatigue lifetime must be finite and positive.")
-    if not np.isfinite(fatigue_design_factor) or fatigue_design_factor <= 0.0:
+    if np.any(~np.isfinite(fatigue_design_factor)) or np.any(fatigue_design_factor <= 0.0):
         raise ValueError("Mooring fatigue design factor must be finite and positive.")
+    if fatigue_design_factor.ndim != 0:
+        n_lines = load_sum.shape[0]
+        if fatigue_design_factor.shape != (n_lines,):
+            raise ValueError(f"fatigue_design_factor must contain one value per mooring line (expected {n_lines}).")
+        fatigue_design_factor = fatigue_design_factor[:, None]
     mbl_kn = mbl_n * 1.0e-3
     damage = lifetime_years * load_sum / (tn_k * mbl_kn[:, None] ** tn_m)
     return damage, fatigue_design_factor * damage
