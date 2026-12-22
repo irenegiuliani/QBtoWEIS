@@ -629,12 +629,12 @@ properties:
                                 description: Factor for all lines, or one factor per line in the order of components.mooring.lines in the geometry YAML.
                                 oneOf:
                                     - type: number
-                                      minimum: 1.0
+                                      exclusiveMinimum: 0.0
                                     - type: array
                                       minItems: 1
                                       items:
                                           type: number
-                                          minimum: 1.0
+                                          exclusiveMinimum: 0.0
                             uls_dlc:
                                 type: array
                                 default: []
