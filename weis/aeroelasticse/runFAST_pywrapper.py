@@ -143,6 +143,7 @@ class runFAST_pywrapper(object):
         self.case               = {}     # dictionary of variable values to change
         self.channels           = {}     # dictionary of output channels to change
         self.keep_time          = False
+        self.retained_time_channels = None  # None preserves the complete time histories.
         self.use_exe            = False  # use openfast executable instead of library, helpful for debugging sometimes
         self.goodman            = False
         self.magnitude_channels = magnitude_channels_default
@@ -514,9 +515,26 @@ class runFAST_pywrapper(object):
             raise RuntimeError(
                 f"OpenFAST result identity mismatch: expected {self.FAST_namingOut!r}, got {case_name!r}."
             )
-        if output_dict is not None:
-            output_dict = FASTTimeSeries(self.FAST_namingOut, output_dict)
+        output_dict = self._retain_time_series(output_dict)
         return case_name, sum_stats, extremes, dels, damage, output_dict
+
+    def _retain_time_series(self, output_dict):
+        """Reduce only the returned histories, after all per-case processing."""
+        if output_dict is None:
+            return None
+        if self.retained_time_channels is not None:
+            missing = [channel for channel in self.retained_time_channels if channel not in output_dict]
+            if missing:
+                raise KeyError(
+                    f"OpenFAST case {self.FAST_namingOut!r} is missing required retained channels: {missing}"
+                )
+            # Columns can be views into the entire decoded output matrix. Own
+            # each retained array so the omitted channels can actually be freed.
+            output_dict = {
+                channel: np.array(output_dict[channel], copy=True, order='C')
+                for channel in self.retained_time_channels
+            }
+        return FASTTimeSeries(self.FAST_namingOut, output_dict)
 
 
 class runFAST_pywrapper_batch(object):
@@ -540,6 +558,7 @@ class runFAST_pywrapper_batch(object):
 
         self.overwrite_outfiles = True
         self.keep_time          = False
+        self.retained_time_channels = None
 
         self.goodman            = False
         self.magnitude_channels = magnitude_channels_default
@@ -595,6 +614,7 @@ class runFAST_pywrapper_batch(object):
                 case_data[key] = getattr(self, key)
             case_data['multiple_loading_files'] = self.multiple_loading_files
             case_data['keep_time']          = self.keep_time
+            case_data['retained_time_channels'] = self.retained_time_channels
             case_data['goodman']            = self.goodman
             case_data['magnitude_channels'] = self.magnitude_channels
             case_data['fatigue_channels']   = self.fatigue_channels
@@ -856,7 +876,7 @@ def evaluate(indict):
                   'write_yaml', 'FAST_yamlfile_out', 'channels', 'overwrite_outfiles', 'keep_time',
                   'goodman','magnitude_channels','fatigue_channels','post','use_exe','allow_fails','fail_value', 'write_stdout',
                   'multiple_loading_files', 'PEAK_GB', 'T_INIT', 'MARGIN_GB', 'POLL', 'MAXW',
-                  '_mpi_launch_parent_rank']
+                  '_mpi_launch_parent_rank', 'retained_time_channels']
     
     fast = runFAST_pywrapper()
     for k in indict:

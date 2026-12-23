@@ -52,6 +52,11 @@ properties:
                         type: boolean
                         default: True
                         description: Keep timeseries in openmdao_openfast for post-processing
+                    time_series_retention:
+                        type: string
+                        enum: [all, required]
+                        default: all
+                        description: Channels retained in memory after per-case statistics, extremes, DELs and damages are computed. all preserves all channels. required retains channels needed by the built-in nonlinear OpenFAST post-processing. Full retention is used when saving timeseries, running OL2CL or OpenFAST_Linear, or importing an OpenFAST model, to preserve those workflows. This does not change OpenFAST output files or the disk-only openfast_output_filter.
                     save_iterations:
                         type: boolean
                         default: True

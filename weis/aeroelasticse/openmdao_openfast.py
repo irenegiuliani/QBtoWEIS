@@ -1964,6 +1964,49 @@ class FASTLoadCases(ExplicitComponent):
             mapping[case_id] = time_series
         return mapping
 
+    def _get_retained_time_channels(self, fst_vt):
+        """Select histories consumed downstream; preserve full export/special workflows."""
+        modeling = self.options['modeling_options']
+        config = modeling['General']['openfast_configuration']
+        retention = config.get('time_series_retention', 'all')
+        if retention not in ('all', 'required'):
+            raise ValueError(f'Unknown OpenFAST time_series_retention: {retention!r}')
+        if retention == 'all' or not config.get('keep_time', True):
+            return None
+
+        # A saved full run can feed an external consumer (including the hybrid
+        # load converter). Its channel needs cannot be inferred here. Keep the
+        # existing complete histories and let save_timeseries apply its filter.
+        full_retention = {
+            'save_timeseries': config.get('save_timeseries', True),
+            'OL2CL': modeling.get('OL2CL', {}).get('flag', False),
+            'OpenFAST_Linear': modeling.get('OpenFAST_Linear', {}).get('flag', False),
+            'from_openfast': modeling.get('OpenFAST', {}).get('from_openfast', False),
+        }
+        reasons = [name for name, enabled in full_retention.items() if enabled]
+        if reasons:
+            logger.info('OpenFAST retains all time channels for %s.', ', '.join(reasons))
+            return None
+
+        channels = ['Time']
+        # get_control_measures uses BldPitch1 to reconstruct all pitch rates,
+        # even when pitch travel is not an active optimization constraint.
+        if bool(fst_vt['Fst']['CompAero']):
+            channels.append('BldPitch1')
+        floating = self.options['opt_options'].get('constraints', {}).get('floating', {})
+        if floating.get('constr_mooring_length_at_max_surge', {}).get('flag', False):
+            channels.extend(('PtfmSurge', 'PtfmSway', 'PtfmHeave',
+                             'PtfmRoll', 'PtfmPitch', 'PtfmYaw'))
+        if self.mooring_fatigue_active:
+            segments = np.broadcast_to(np.asarray(fst_vt['MoorDyn']['NumSegs']),
+                                       (self.n_mooring_lines,))
+            channels.extend(
+                moordyn_fatigue_channel(line, station, count)
+                for line, count in enumerate(segments, start=1)
+                for station in self.mooring_fatigue_stations
+            )
+        return tuple(dict.fromkeys(channels))
+
     def run_FAST(self, inputs, discrete_inputs, fst_vt):
 
         modopt = self.options['modeling_options']
@@ -2192,6 +2235,7 @@ class FASTLoadCases(ExplicitComponent):
         fastBatch.FAST_InputFile    = self.FAST_InputFile
         fastBatch.fst_vt            = fst_vt
         fastBatch.keep_time         = modopt['General']['openfast_configuration']['keep_time']
+        fastBatch.retained_time_channels = self._get_retained_time_channels(fst_vt)
         fastBatch.post              = FAST_IO_timeseries
         fastBatch.allow_fails       = modopt['General']['openfast_configuration']['allow_fails']
         fastBatch.fail_value        = modopt['General']['openfast_configuration']['fail_value']

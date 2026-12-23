@@ -152,6 +152,7 @@ def subprocessor_loop(comm_map_up):
             args = data[1]
             output = func_execution(args)
             MPI.COMM_WORLD.send(output, dest=(rank_target), tag=1)
+            del output
 
 
 def subprocessor_stop(comm_map_down):
